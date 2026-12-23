@@ -42,6 +42,12 @@ func main() {
 		}
 		fmt.Printf("wrote %s (%d bytes)\n", dst, len(ico))
 	}
+	png256 := pngs[len(pngs)-1]
+	pngDst := filepath.Join("winres", "vextn.png")
+	if err := os.WriteFile(pngDst, png256, 0o644); err != nil {
+		panic(err)
+	}
+	fmt.Printf("wrote %s (%d bytes)\n", pngDst, len(png256))
 }
 
 func renderIcon(size int) image.Image {
