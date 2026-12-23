@@ -1,0 +1,8 @@
+dist/
+bin/
+*.exe
+*.msi
+*.zip
+*.syso
+*.log
+.DS_Store

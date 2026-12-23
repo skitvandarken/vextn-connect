@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Vet & Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: true
+
+      - name: Go vet (native & Windows targets)
+        shell: bash
+        run: |
+          go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
+          GOOS=windows GOARCH=arm64 go vet ./...
+
+      - name: Run unit tests
+        shell: bash
+        run: go test -race -count=1 ./...
+
+  build-windows:
+    name: Build Windows binaries & smoke test
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: true
+
+      - name: Build amd64 & arm64 binaries
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          $ver = "ci-" + $env:GITHUB_SHA.Substring(0, 7)
+          $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $baseLd = "-s -w -X github.com/skitvandarken/vextn-connect/internal/version.Version=$ver -X github.com/skitvandarken/vextn-connect/internal/version.Commit=$($env:GITHUB_SHA.Substring(0, 7)) -X github.com/skitvandarken/vextn-connect/internal/version.Date=$date"
+
+          $env:CGO_ENABLED = "0"
+          $env:GOOS = "windows"
+
+          $env:GOARCH = "amd64"
+          go build -trimpath -ldflags "-H=windowsgui $baseLd" -o dist/vextn-connect-windows-amd64.exe ./cmd/vextn-connect
+          go build -trimpath -ldflags "$baseLd" -o dist/vextn-connect-cli-amd64.exe ./cmd/vextn-connect
+
+          $env:GOARCH = "arm64"
+          go build -trimpath -ldflags "-H=windowsgui $baseLd" -o dist/vextn-connect-windows-arm64.exe ./cmd/vextn-connect
+
+      - name: Smoke test CLI binary on Windows
+        shell: pwsh
+        run: |
+          ./dist/vextn-connect-cli-amd64.exe version
+          ./dist/vextn-connect-cli-amd64.exe status --json
+
+      - name: Upload CI build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vextn-connect-ci-binaries
+          path: |
+            dist/vextn-connect-windows-amd64.exe
+            dist/vextn-connect-windows-arm64.exe
+          retention-days: 14
