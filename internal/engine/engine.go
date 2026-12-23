@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -188,9 +189,9 @@ func (e *Engine) Activate(ctx context.Context, p activation.Payload, logFn func(
 		return errors.New("tailscale.exe nao encontrado apos instalacao")
 	}
 
-	emit("A gravar politicas Windows (LoginURL + UnattendedMode)...")
+	emit("A gravar configuracao permanente do sistema...")
 	if err := e.Sys.WriteTailscalePolicy(p.ServerURL); err != nil {
-		emit("Aviso ao gravar politica de registo: " + err.Error())
+		emit("Aviso ao gravar politica de sistema: " + err.Error())
 	}
 
 	_, running, _ := e.Sys.ServiceRunning(ctx)
@@ -315,16 +316,16 @@ func (e *Engine) Repair(ctx context.Context, logFn func(string)) error {
 		return fmt.Errorf("verificar/instalar motor: %w", err)
 	}
 	if cfg.ServerURL != "" {
-		emit("A reaplicar politicas Windows...")
+		emit("A reaplicar politicas do sistema...")
 		if err := e.Sys.WriteTailscalePolicy(cfg.ServerURL); err != nil {
-			emit("Aviso nas politicas de registo: " + err.Error())
+			emit("Aviso nas politicas do sistema: " + err.Error())
 		}
 	}
 	emit("A reiniciar servico Tailscale...")
 	if err := e.Sys.RestartService(ctx); err != nil {
 		return fmt.Errorf("reiniciar servico Tailscale: %w", err)
 	}
-	emit("A limpar cache DNS do Windows...")
+	emit("A limpar cache DNS do sistema...")
 	if err := e.Sys.FlushDNS(ctx); err != nil {
 		emit("Aviso ao limpar cache DNS: " + err.Error())
 	}
@@ -376,13 +377,15 @@ func (e *Engine) Netcheck(ctx context.Context) string {
 }
 
 func buildUpArgs(serverURL, authKey, routes, hostname string, acceptRoutes, acceptDNS, forceReauth bool) []string {
-	args := []string{
-		"up",
-		"--unattended",
-		"--login-server=" + strings.TrimRight(strings.TrimSpace(serverURL), "/"),
+	args := []string{"up"}
+	if runtime.GOOS == "windows" {
+		args = append(args, "--unattended")
+	}
+	args = append(args,
+		"--login-server="+strings.TrimRight(strings.TrimSpace(serverURL), "/"),
 		fmt.Sprintf("--accept-routes=%t", acceptRoutes),
 		fmt.Sprintf("--accept-dns=%t", acceptDNS),
-	}
+	)
 	if strings.TrimSpace(routes) != "" {
 		args = append(args, "--advertise-routes="+strings.TrimSpace(routes))
 	}

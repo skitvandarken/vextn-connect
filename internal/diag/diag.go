@@ -210,10 +210,17 @@ func (r *Runner) checkDERP(ctx context.Context, derpURL string) Check {
 }
 
 func checkService(st engine.Status) Check {
+	title := "Servico Tailscale"
+	switch runtime.GOOS {
+	case "windows":
+		title = "Servico Windows Tailscale"
+	case "linux":
+		title = "Servico Linux tailscaled"
+	}
 	if !st.Installed {
 		return Check{
 			ID:         "service",
-			Title:      "Servico Windows Tailscale",
+			Title:      title,
 			OK:         false,
 			Detail:     "Motor nao instalado",
 			Suggestion: "Clique em 'Reparar ligacao' ou 'Ativar maquina' para instalar automaticamente.",
@@ -222,7 +229,7 @@ func checkService(st engine.Status) Check {
 	if !st.ServiceRunning && st.BackendState != "Running" {
 		return Check{
 			ID:         "service",
-			Title:      "Servico Windows Tailscale",
+			Title:      title,
 			OK:         false,
 			Detail:     "Servico parado (" + st.ServiceDetail + ")",
 			Suggestion: "Clique em 'Reparar ligacao' para reiniciar o servico automaticamente.",
@@ -230,7 +237,7 @@ func checkService(st engine.Status) Check {
 	}
 	return Check{
 		ID:     "service",
-		Title:  "Servico Windows Tailscale",
+		Title:  title,
 		OK:     true,
 		Detail: "Em execucao (" + st.Version + ")",
 	}

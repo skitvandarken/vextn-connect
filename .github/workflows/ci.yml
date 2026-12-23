@@ -31,16 +31,49 @@ jobs:
           go-version: '1.24'
           cache: true
 
-      - name: Go vet (native & Windows targets)
+      - name: Go vet (Linux & Windows targets)
         shell: bash
         run: |
           go vet ./...
+          GOOS=linux GOARCH=amd64 go vet ./...
+          GOOS=linux GOARCH=arm64 go vet ./...
           GOOS=windows GOARCH=amd64 go vet ./...
           GOOS=windows GOARCH=arm64 go vet ./...
 
       - name: Run unit tests
         shell: bash
         run: go test -race -count=1 ./...
+
+  build-linux:
+    name: Build Linux binaries & .deb smoke test
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: true
+
+      - name: Build amd64, arm64 & .deb packages
+        run: |
+          mkdir -p dist
+          VER="0.2.0-ci"
+          DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          LD="-s -w -X github.com/skitvandarken/vextn-connect/internal/version.Version=$VER -X github.com/skitvandarken/vextn-connect/internal/version.Commit=${GITHUB_SHA:0:7} -X github.com/skitvandarken/vextn-connect/internal/version.Date=$DATE"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$LD" -o dist/vextn-connect-linux-amd64 ./cmd/vextn-connect
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$LD" -o dist/vextn-connect-linux-arm64 ./cmd/vextn-connect
+          bash scripts/build-deb.sh "$VER" amd64 dist/vextn-connect-linux-amd64 dist/vextn-connect-amd64.deb
+          bash scripts/build-deb.sh "$VER" arm64 dist/vextn-connect-linux-arm64 dist/vextn-connect-arm64.deb
+
+      - name: Smoke test Linux binary & .deb
+        run: |
+          ./dist/vextn-connect-linux-amd64 version
+          ./dist/vextn-connect-linux-amd64 status --json
+          dpkg-deb --info dist/vextn-connect-amd64.deb
 
   build-windows:
     name: Build Windows binaries & smoke test
@@ -79,12 +112,3 @@ jobs:
         run: |
           ./dist/vextn-connect-cli-amd64.exe version
           ./dist/vextn-connect-cli-amd64.exe status --json
-
-      - name: Upload CI build artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: vextn-connect-ci-binaries
-          path: |
-            dist/vextn-connect-windows-amd64.exe
-            dist/vextn-connect-windows-arm64.exe
-          retention-days: 14

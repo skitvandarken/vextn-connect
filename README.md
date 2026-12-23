@@ -1,18 +1,18 @@
-# vextn-connect (Windows)
+# vextn-connect (Windows & Linux)
 
-Cliente leve, nativo e resiliente para máquinas Windows ligarem-se à rede privada **vextn** (Headscale multi-tenant), sem exigir conta no portal.
+Cliente leve, nativo e resiliente para máquinas **Windows** e **Linux** ligarem-se à rede privada **vextn** (Headscale multi-tenant), sem exigir conta no portal.
 
 ## O que faz
-- **Motor oficial por baixo:** instala e gere o serviço Windows oficial do Tailscale/WinTun em modo `--unattended` (arranca antes do login do utilizador), fixando `LoginURL` e `UnattendedMode` no Registo (`HKLM\SOFTWARE\Tailscale IPN`).
+- **Motor oficial por baixo:** instala e gere o serviço oficial do Tailscale (`Tailscale` em Windows em modo `--unattended`, `tailscaled` em Linux via systemd), gravando a URL do plano de controlo de forma persistente.
 - **Ativação em 1 passo:** aceita um **Código de Ativação vextn** (`vextn1:...`) ou um comando `tailscale up --login-server=... --authkey=...` colado diretamente do portal — ou campos individuais.
-- **GUI nativa Windows + bandeja do sistema (System Tray):** sem dependências externas (0 DLLs, 0 CGO, binário único). Mostra estado, IP privado, modo de túnel e oferece ações de 1 clique:
+- **GUI nativa Windows & Linux (0 CGO, binário único):** mesma identidade visual Brand Book v1.0 e mesma UX em ambos os sistemas (Win32 + System Tray em Windows; janela dedicada em modo app + elevação gráfica PolicyKit/`pkexec` + `.desktop` em Linux):
   - **Ligar / Desligar**
-  - **Diagnosticar (5 testes):** Internet, plano de controlo (`/health`), relay DERP, serviço Windows `Tailscale` e sessão/IP do túnel.
-  - **Reparar ligação:** verifica/instala Tailscale, grava políticas de registo, reinicia o serviço `Tailscale`, limpa DNS (`ipconfig /flushdns`) e reaplica a ligação automaticamente.
+  - **Diagnosticar (5 testes):** Internet, plano de controlo (`/health`), relay DERP, serviço do sistema (`Tailscale`/`tailscaled`) e sessão/IP do túnel.
+  - **Reparar ligação:** verifica/instala Tailscale, reaplica políticas, reinicia o serviço, limpa DNS e reconecta automaticamente.
   - **Reativar máquina:** aplica nova pre-auth key com `--force-reauth --reset` sem abrir terminal.
   - **Copiar relatório:** gera diagnóstico limpo (chaves e segredos ocultados automaticamente) para suporte.
-- **Auto-recuperação (Watchdog):** tarefa agendada `vextn-watchdog` a correr como `SYSTEM` a cada 2 minutos com backoff para recuperar túneis parados após hibernação ou troca de rede.
-- **Deploy silencioso:** suporta CLI (`activate`, `repair`, `diagnose`, `status`, `watchdog`) e bootstrap PowerShell (`installer/install-silent.ps1`) para GPO/RMM/servidores.
+- **Auto-recuperação (Watchdog):** tarefa agendada `vextn-watchdog` como `SYSTEM` (Windows) ou timer systemd `vextn-watchdog.timer` (Linux) a cada 2 minutos com backoff.
+- **Deploy silencioso:** suporta CLI (`activate`, `repair`, `diagnose`, `status`, `watchdog`), PowerShell (`installer/install-silent.ps1`), pacotes `.deb` (`amd64`/`arm64`) e script Linux (`installer/install-linux.sh`).
 
 ## Compilação local
 

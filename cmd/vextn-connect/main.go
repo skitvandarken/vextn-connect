@@ -61,12 +61,12 @@ func main() {
 			err = eng.Sys.InstallWatchdogTask(ctx, exe)
 		}
 		if err == nil {
-			logStdout("Tarefa agendada vextn-watchdog instalada (a cada 2 minutos como SYSTEM).")
+			logStdout("Auto-recuperacao vextn-watchdog instalada (a cada 2 minutos).")
 		}
 	case "uninstall-watchdog":
 		err = eng.Sys.UninstallWatchdogTask(ctx)
 		if err == nil {
-			logStdout("Tarefa agendada vextn-watchdog removida.")
+			logStdout("Auto-recuperacao vextn-watchdog removida.")
 		}
 	case "encode-code":
 		err = cmdEncodeCode(args)

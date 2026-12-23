@@ -44,7 +44,8 @@ func Default() Config {
 	}
 }
 
-// DataDir devolve o diretorio persistente (%ProgramData%\vextn em Windows).
+// DataDir devolve o diretorio persistente (%ProgramData%\vextn em Windows,
+// /etc/vextn em Linux quando root ou ja existente, com fallback ~/.config/vextn).
 // Pode ser sobreposto com VEXTN_DATA_DIR (util em testes ou modo portatil).
 func DataDir() string {
 	if custom := strings.TrimSpace(os.Getenv("VEXTN_DATA_DIR")); custom != "" {
@@ -58,6 +59,16 @@ func DataDir() string {
 			return filepath.Join(la, "vextn")
 		}
 		return `C:\ProgramData\vextn`
+	}
+	if runtime.GOOS == "linux" {
+		if os.Geteuid() == 0 {
+			return "/etc/vextn"
+		}
+		// Se ja existe configuracao a nivel de maquina (criada via pkexec/root),
+		// a GUI de utilizador le-a para mostrar o estado real do servico.
+		if _, err := os.Stat("/etc/vextn/config.json"); err == nil {
+			return "/etc/vextn"
+		}
 	}
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
 		return filepath.Join(xdg, "vextn")
@@ -74,6 +85,9 @@ func Path() string {
 }
 
 func LogPath() string {
+	if strings.TrimSpace(os.Getenv("VEXTN_DATA_DIR")) == "" && runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		return "/var/log/vextn/vextn-connect.log"
+	}
 	return filepath.Join(DataDir(), "vextn-connect.log")
 }
 
@@ -117,11 +131,10 @@ func Save(cfg Config) error {
 // AppendLog grava uma linha com timestamp no log local (com redacao de segredos
 // e rotacao simples acima de 1 MiB).
 func AppendLog(level, msg string) {
-	dir := DataDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	lp := LogPath()
+	if err := os.MkdirAll(filepath.Dir(lp), 0o755); err != nil {
 		return
 	}
-	lp := LogPath()
 	if st, err := os.Stat(lp); err == nil && st.Size() > maxLogBytes {
 		_ = os.Rename(lp, lp+".1")
 	}

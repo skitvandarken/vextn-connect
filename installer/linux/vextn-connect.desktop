@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=vextn Connect
+GenericName=Rede Privada vextn
+Comment=Ligar, diagnosticar e reparar a ligação privada vextn
+Exec=vextn-connect
+Icon=vextn-connect
+Terminal=false
+Categories=Network;Utility;
+StartupWMClass=vextn-connect
+Keywords=vpn;vextn;network;rede;privada;
