@@ -42,5 +42,5 @@ vextn-connect.exe watchdog
 ```
 
 ## Releases & CI/CD
-- **CI (`.github/workflows/ci.yml`):** corre `go vet`, `go test` em Linux e Windows, e verifica a compilação de `windows/amd64` e `windows/arm64`.
-- **Release (`.github/workflows/release.yml`):** ao publicar uma tag `v*.*.*` (ou via *Run workflow*), incorpora ícone + manifest Windows via `go-winres`, compila executáveis `amd64`/`arm64`, gera o instalador Inno Setup (`vextn-connect-setup.exe`), o pacote `.zip`, e publica `SHA256SUMS.txt` no GitHub Releases.
+- **CI (`.github/workflows/ci.yml`):** corre `go vet`, `go test` em Linux e Windows, e verifica a compilação de `windows/amd64` e `windows/arm64` em `main` e `production`.
+- **Release (`.github/workflows/release.yml`):** ao fazer push na branch **`production`** (ou publicar uma tag `v*.*.*` / *Run workflow*), incorpora ícone + manifest Windows via `go-winres`, compila executáveis `amd64`/`arm64`, gera o instalador Inno Setup (`vextn-connect-setup-amd64.exe`), o pacote `.zip`, e publica tudo automaticamente na secção **Releases** do GitHub com `SHA256SUMS.txt`.

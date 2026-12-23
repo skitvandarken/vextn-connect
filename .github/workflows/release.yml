@@ -2,17 +2,23 @@ name: Release Windows Build
 
 on:
   push:
+    branches:
+      - production
     tags:
       - 'v*.*.*'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Versao da release (ex.: v0.1.0)'
-        required: true
-        default: 'v0.1.0'
+        description: 'Versao da release (ex.: v0.1.0 — vazio usa VERSION + run_number)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-production
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -21,6 +27,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -28,15 +36,24 @@ jobs:
           go-version: '1.24'
           cache: true
 
-      - name: Resolve version
+      - name: Resolve version & tag
         id: ver
         shell: pwsh
         run: |
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.version }}" } else { "${{ github.ref_name }}" }
+          $base = if (Test-Path VERSION) { (Get-Content VERSION -Raw).Trim() } else { "0.1" }
+          if ("${{ github.event_name }}" -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace("${{ inputs.version }}")) {
+            $tag = "${{ inputs.version }}".Trim()
+          } elseif ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          } else {
+            # Push na branch production: cria tag semver unica v<base>.<run_number>
+            $tag = "v$base.${{ github.run_number }}"
+          }
           if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
           $clean = $tag.TrimStart("v")
           $parts = $clean.Split(".")
-          $winVer = if ($parts.Length -ge 3) { "$($parts[0]).$($parts[1]).$($parts[2]).0" } else { "0.1.0.0" }
+          $winVer = if ($parts.Length -ge 3) { "$($parts[0]).$($parts[1]).$($parts[2]).0" } elseif ($parts.Length -eq 2) { "$($parts[0]).$($parts[1]).0.0" } else { "0.1.0.0" }
+          Write-Host "Release tag=$tag clean=$clean winver=$winVer"
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "clean=$clean" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "winver=$winVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
@@ -98,6 +115,7 @@ jobs:
             choco install innosetup -y --no-progress
           }
           & $iscc "/DAppVersion=${{ steps.ver.outputs.clean }}" "/DSourceExe=..\dist\vextn-connect-windows-amd64.exe" installer\vextn-connect.iss
+          Copy-Item "dist/vextn-connect-setup-${{ steps.ver.outputs.clean }}-amd64.exe" "dist/vextn-connect-setup-amd64.exe" -Force
 
       - name: Optional Authenticode Code Signing (installer)
         env:
@@ -112,8 +130,9 @@ jobs:
           $pfx = Join-Path $env:TEMP "codesign.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WIN_CERT_PFX_B64))
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          $setup = "dist/vextn-connect-setup-${{ steps.ver.outputs.clean }}-amd64.exe"
-          & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WIN_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $setup
+          foreach ($setup in @("dist/vextn-connect-setup-${{ steps.ver.outputs.clean }}-amd64.exe", "dist/vextn-connect-setup-amd64.exe")) {
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:WIN_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $setup
+          }
           Remove-Item $pfx -Force
 
       - name: Package portable ZIPs and SHA256SUMS
@@ -134,12 +153,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: vextn Connect ${{ steps.ver.outputs.tag }}
+          make_latest: true
           generate_release_notes: true
           files: |
+            dist/vextn-connect-setup-amd64.exe
+            dist/vextn-connect-setup-*.exe
             dist/vextn-connect-windows-amd64.exe
             dist/vextn-connect-windows-arm64.exe
-            dist/vextn-connect-setup-*.exe
             dist/vextn-connect-*-windows-*.zip
             dist/install-silent.ps1
             dist/SHA256SUMS.txt
