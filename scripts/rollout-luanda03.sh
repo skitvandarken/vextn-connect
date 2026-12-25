@@ -39,7 +39,7 @@ apt-get install -y zfsutils-linux
 
 # === 3. Inicializar LXD ===
 log "Inicializando LXD para POP $POP..."
-lxd init --auto --storage-zfs --network=auto
+lxd init --auto --storage-backend=zfs --network=auto
 
 # === 4. Criar grupo e usuário vextn ===
 log "Criando usuário $USER..."
