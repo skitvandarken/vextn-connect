@@ -113,6 +113,10 @@ cat >/usr/share/polkit-1/actions/com.vextn.connect.policy <<'EOF'
 </policyconfig>
 EOF
 
+# Motor de rede: instalado e iniciado AQUI, nao na ativacao, para que a ativacao nao fique presa.
+echo "A instalar o motor de rede..."
+/usr/local/bin/vextn-connect install-engine
+
 if [ -n "$CODE" ]; then
   CODE_FILE="$TMP_DIR/code.tmp"
   umask 077

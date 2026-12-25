@@ -46,18 +46,18 @@ var (
 )
 
 const (
-	hkeyLocalMachine  = 0x80000002
-	keySetValue       = 0x0002
-	keyCreateSubKey   = 0x0004
-	keyWow6464Key     = 0x0100
-	regSZ             = 1
-	cfUnicodeText     = 13
-	gmemMoveable      = 0x0002
-	swHide            = 0
-	swShowNormal      = 1
-	watchdogTaskName  = "vextn-watchdog"
-	tailscaleRegPath  = `SOFTWARE\Tailscale IPN`
-	tailscaleSvcName  = "Tailscale"
+	hkeyLocalMachine = 0x80000002
+	keySetValue      = 0x0002
+	keyCreateSubKey  = 0x0004
+	keyWow6464Key    = 0x0100
+	regSZ            = 1
+	cfUnicodeText    = 13
+	gmemMoveable     = 0x0002
+	swHide           = 0
+	swShowNormal     = 1
+	watchdogTaskName = "vextn-watchdog"
+	tailscaleRegPath = `SOFTWARE\Tailscale IPN`
+	tailscaleSvcName = "Tailscale"
 )
 
 type defaultRunner struct{}
@@ -156,61 +156,148 @@ func regSetSZ(hKey uintptr, name, value string) error {
 
 func (s defaultSysOps) EnsureTailscaleInstalled(ctx context.Context, serverURL string, logFn func(string)) error {
 	if s.FindTailscaleCLI() != "" {
+		_ = s.HardenEngineUI(ctx)
 		return nil
 	}
-	msiURL := config.DefaultMSIURL
+	msiPath, cleanup, err := s.resolveEngineMSI(ctx, logFn)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	if err := verifyEngineSignature(ctx, msiPath); err != nil {
+		return err
+	}
+	if logFn != nil {
+		logFn("A instalar o motor de rede em modo silencioso...")
+	}
+	instCtx, cancel2 := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel2()
+	out, err := (defaultRunner{}).Run(instCtx, "msiexec.exe", EngineMSIArgs(msiPath, serverURL)...)
+	if err != nil {
+		return fmt.Errorf("instalacao do motor falhou: %v (%s)", err, strings.TrimSpace(out))
+	}
+	// Aguardar servico inicializar.
+	time.Sleep(2 * time.Second)
+	_ = s.HardenEngineUI(ctx)
+	return nil
+}
+
+// resolveEngineMSI prefere o MSI embutido no instalador (funciona offline) e so
+// descarrega como plano B.
+func (s defaultSysOps) resolveEngineMSI(ctx context.Context, logFn func(string)) (string, func(), error) {
+	noop := func() {}
+	arch := "amd64"
 	if runtime.GOARCH == "arm64" {
+		arch = "arm64"
+	}
+	var candidates []string
+	if custom := strings.TrimSpace(os.Getenv("VEXTN_ENGINE_MSI")); custom != "" {
+		candidates = append(candidates, custom)
+	}
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(dir, "engine", "engine-"+arch+".msi"),
+			filepath.Join(dir, "engine-"+arch+".msi"))
+	}
+	for _, c := range candidates {
+		if st, err := os.Stat(c); err == nil && !st.IsDir() {
+			if logFn != nil {
+				logFn("A usar o motor de rede embutido no instalador.")
+			}
+			return c, noop, nil
+		}
+	}
+
+	msiURL := config.DefaultMSIURL
+	if arch == "arm64" {
 		msiURL = config.DefaultMSIARMURL
 	}
 	if custom := strings.TrimSpace(os.Getenv("VEXTN_TAILSCALE_MSI_URL")); custom != "" {
 		msiURL = custom
 	}
 	if logFn != nil {
-		logFn("A transferir instalador oficial Tailscale MSI...")
+		logFn("Motor embutido nao encontrado; a transferir o instalador oficial...")
 	}
 	dlCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, msiURL, nil)
 	if err != nil {
-		return err
+		return "", noop, err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("transferir MSI: %w", err)
+		return "", noop, fmt.Errorf("transferir motor: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("transferir MSI: HTTP %d", resp.StatusCode)
+		return "", noop, fmt.Errorf("transferir motor: HTTP %d", resp.StatusCode)
 	}
-	msiPath := filepath.Join(os.TempDir(), "vextn-tailscale-setup.msi")
+	msiPath := filepath.Join(os.TempDir(), "vextn-engine-setup.msi")
 	f, err := os.Create(msiPath)
 	if err != nil {
-		return err
+		return "", noop, err
 	}
 	if _, err := io.Copy(f, resp.Body); err != nil {
 		f.Close()
-		return err
+		return "", noop, err
 	}
 	if err := f.Close(); err != nil {
-		return err
+		return "", noop, err
 	}
-	defer os.Remove(msiPath)
+	return msiPath, func() { _ = os.Remove(msiPath) }, nil
+}
 
-	if logFn != nil {
-		logFn("A instalar servico Tailscale silenciosamente...")
+// verifyEngineSignature confirma a assinatura Authenticode valida do fabricante.
+func verifyEngineSignature(ctx context.Context, msiPath string) error {
+	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	ps := `$s = Get-AuthenticodeSignature -LiteralPath $env:VEXTN_MSI; ` +
+		`if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'Tailscale Inc') { Write-Output ('INVALID:' + $s.Status); exit 3 }; Write-Output 'OK'`
+	cmd := exec.CommandContext(cctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps)
+	cmd.Env = append(os.Environ(), "VEXTN_MSI="+msiPath)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "OK") {
+		return fmt.Errorf("assinatura do motor invalida ou ausente (%s)", strings.TrimSpace(string(out)))
 	}
-	args := []string{"/i", msiPath, "/qn", "/norestart", "TS_UNATTENDEDMODE=always"}
-	if strings.TrimSpace(serverURL) != "" {
-		args = append(args, "TS_LOGINURL="+strings.TrimRight(strings.TrimSpace(serverURL), "/"))
+	return nil
+}
+
+// HardenEngineUI impede que o utilizador veja ou use a interface do motor:
+// remove os atalhos de arranque e de menu, o arranque por utilizador, termina o
+// cliente grafico e nega a execucao dele a utilizadores sem privilegios.
+// E idempotente e e repetido pelo watchdog (atualizacoes podem recriar atalhos).
+func (s defaultSysOps) HardenEngineUI(ctx context.Context) error {
+	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	r := defaultRunner{}
+
+	pd := os.Getenv("ProgramData")
+	if pd == "" {
+		pd = `C:\ProgramData`
 	}
-	instCtx, cancel2 := context.WithTimeout(ctx, 4*time.Minute)
-	defer cancel2()
-	out, err := (defaultRunner{}).Run(instCtx, "msiexec.exe", args...)
-	if err != nil {
-		return fmt.Errorf("msiexec falhou: %v (%s)", err, strings.TrimSpace(out))
+	programs := filepath.Join(pd, "Microsoft", "Windows", "Start Menu", "Programs")
+	for _, lnk := range []string{
+		filepath.Join(programs, "Startup", "Tailscale.lnk"),
+		filepath.Join(programs, "Tailscale.lnk"),
+	} {
+		_ = os.Remove(lnk)
 	}
-	// Aguardar servico inicializar.
-	time.Sleep(2 * time.Second)
+	for _, name := range []string{"Tailscale-IPN", "Tailscale"} {
+		_, _ = r.Run(cctx, "reg.exe", "delete", `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`, "/v", name, "/f")
+		_, _ = r.Run(cctx, "reg.exe", "delete", `HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run`, "/v", name, "/f")
+	}
+	_, _ = r.Run(cctx, "taskkill.exe", "/F", "/IM", "tailscale-ipn.exe")
+
+	if cli := s.FindTailscaleCLI(); cli != "" {
+		gui := filepath.Join(filepath.Dir(cli), "tailscale-ipn.exe")
+		if _, err := os.Stat(gui); err == nil {
+			// S-1-5-32-545 = BUILTIN\Users. Os administradores ainda podem repor via icacls.
+			_, _ = r.Run(cctx, "icacls.exe", gui, "/deny", "*S-1-5-32-545:(RX)")
+		}
+	}
 	return nil
 }
 
@@ -252,7 +339,7 @@ func (s defaultSysOps) RestartService(ctx context.Context) error {
 	}
 	out, err := r.Run(cctx, "sc.exe", "start", tailscaleSvcName)
 	if err != nil && !strings.Contains(strings.ToUpper(out), "1056") { // 1056 = already running
-		return fmt.Errorf("sc start Tailscale: %v (%s)", err, strings.TrimSpace(out))
+		return fmt.Errorf("iniciar servico do motor: %v (%s)", err, strings.TrimSpace(out))
 	}
 	for i := 0; i < 12; i++ {
 		_, running, _ := s.ServiceRunning(cctx)
@@ -261,7 +348,7 @@ func (s defaultSysOps) RestartService(ctx context.Context) error {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	return fmt.Errorf("servico Tailscale nao ficou ativo apos reinicio")
+	return fmt.Errorf("servico do motor nao ficou ativo apos reinicio")
 }
 
 func (defaultSysOps) FlushDNS(ctx context.Context) error {

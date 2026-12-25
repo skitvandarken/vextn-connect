@@ -68,7 +68,7 @@ func Parse(input string) (Payload, error) {
 	if strings.Contains(s, "--login-server") || strings.Contains(s, "--authkey") {
 		return parseTailscaleCmd(s)
 	}
-	return Payload{}, errors.New("formato invalido: cole um codigo vextn1:... ou um comando 'tailscale up --login-server=... --authkey=...'")
+	return Payload{}, errors.New("formato invalido: cole um codigo de ativacao vextn1:... ou o comando de ativacao gerado no portal")
 }
 
 func parseCode(encoded string) (Payload, error) {

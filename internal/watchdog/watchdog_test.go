@@ -23,15 +23,16 @@ func (r *wdRunner) Run(_ context.Context, _ string, args ...string) (string, err
 
 type wdSys struct{ restarts int }
 
-func (s *wdSys) FindTailscaleCLI() string                                        { return "tailscale.exe" }
-func (s *wdSys) IsAdmin() bool                                                   { return true }
-func (s *wdSys) WriteTailscalePolicy(string) error                               { return nil }
+func (s *wdSys) FindTailscaleCLI() string                                             { return "tailscale.exe" }
+func (s *wdSys) IsAdmin() bool                                                        { return true }
+func (s *wdSys) WriteTailscalePolicy(string) error                                    { return nil }
 func (s *wdSys) EnsureTailscaleInstalled(context.Context, string, func(string)) error { return nil }
-func (s *wdSys) ServiceRunning(context.Context) (bool, bool, string)             { return true, false, "parado" }
-func (s *wdSys) RestartService(context.Context) error                            { s.restarts++; return nil }
-func (s *wdSys) FlushDNS(context.Context) error                                  { return nil }
-func (s *wdSys) InstallWatchdogTask(context.Context, string) error               { return nil }
-func (s *wdSys) UninstallWatchdogTask(context.Context) error                     { return nil }
+func (s *wdSys) HardenEngineUI(context.Context) error                                 { return nil }
+func (s *wdSys) ServiceRunning(context.Context) (bool, bool, string)                  { return true, false, "parado" }
+func (s *wdSys) RestartService(context.Context) error                                 { s.restarts++; return nil }
+func (s *wdSys) FlushDNS(context.Context) error                                       { return nil }
+func (s *wdSys) InstallWatchdogTask(context.Context, string) error                    { return nil }
+func (s *wdSys) UninstallWatchdogTask(context.Context) error                          { return nil }
 
 func TestWatchdogRespectsManualDisconnect(t *testing.T) {
 	t.Setenv("VEXTN_DATA_DIR", t.TempDir())

@@ -15,7 +15,10 @@ param(
   [string]$AuthKey = "",
   [string]$Routes = "",
   [string]$Hostname = "",
-  [string]$InstallDir = "$env:ProgramFiles\vextn"
+  [string]$InstallDir = "$env:ProgramFiles\vextn",
+  # MSI do motor de rede para instalacao 100% offline. Por omissao procura engine\engine-<arch>.msi
+  # ao lado deste script; se nao existir, descarrega o asset da release (verificado por SHA-256).
+  [string]$EngineMsi = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,6 +40,20 @@ if ($Version -eq "latest") {
 
 $tmpDir = Join-Path $env:TEMP ("vextn-install-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+
+# O .exe e uma aplicacao GUI: "&" nao espera por ela. Start-Process -Wait garante ordem e exit code.
+function Invoke-Vextn {
+  param([string]$Exe, [string[]]$Arguments)
+  $quoted = $Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+  $p = Start-Process -FilePath $Exe -ArgumentList $quoted -Wait -PassThru -WindowStyle Hidden
+  return $p.ExitCode
+}
+
+function Get-ExpectedHash($sumsFile, $name) {
+  $line = Get-Content $sumsFile | Where-Object { $_ -match "\s+\*?$([regex]::Escape($name))$" } | Select-Object -First 1
+  if (-not $line) { throw "Checksum para $name nao encontrado em SHA256SUMS.txt" }
+  return ($line -split '\s+')[0].Trim().ToLowerInvariant()
+}
 
 try {
   $exeTmp = Join-Path $tmpDir $assetName
@@ -61,6 +78,31 @@ try {
   $targetExe = Join-Path $InstallDir "vextn-connect.exe"
   Copy-Item -Path $exeTmp -Destination $targetExe -Force
 
+  # Motor de rede embutido (offline): MSI local, ou asset da release como plano B.
+  $engineDir = Join-Path $InstallDir "engine"
+  New-Item -ItemType Directory -Path $engineDir -Force | Out-Null
+  $engineTarget = Join-Path $engineDir "engine-$arch.msi"
+  if ($EngineMsi -eq "") {
+    $local = Join-Path $PSScriptRoot "engine\engine-$arch.msi"
+    if ($PSScriptRoot -and (Test-Path $local)) { $EngineMsi = $local }
+  }
+  if ($EngineMsi -ne "" -and (Test-Path $EngineMsi)) {
+    Write-Host "A usar o motor de rede local: $EngineMsi" -ForegroundColor Cyan
+    Copy-Item -Path $EngineMsi -Destination $engineTarget -Force
+  } else {
+    $engineAsset = "vextn-engine-windows-$arch.msi"
+    Write-Host "A transferir o motor de rede ($engineAsset)..." -ForegroundColor Cyan
+    Invoke-WebRequest -Uri "$baseUrl/$engineAsset" -OutFile $engineTarget -UseBasicParsing
+    $want = Get-ExpectedHash $sumsTmp $engineAsset
+    $got = (Get-FileHash -Path $engineTarget -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($got -ne $want) { Remove-Item $engineTarget -Force; throw "Falha de integridade SHA-256 no motor! Esperado $want, obtido $got" }
+  }
+
+  # Instala o motor em silencio (sem login, sem arranque, sem interface propria) ANTES da ativacao.
+  Write-Host "A instalar o motor de rede em modo silencioso..." -ForegroundColor Cyan
+  $rc = Invoke-Vextn $targetExe @("install-engine", "--msi", $engineTarget)
+  if ($rc -ne 0) { throw "Falha ao instalar o motor de rede (exit $rc)" }
+
   # Atalho no Menu Iniciar
   $startMenu = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\vextn"
   New-Item -ItemType Directory -Path $startMenu -Force | Out-Null
@@ -77,17 +119,17 @@ try {
     Write-Host "A ativar maquina com codigo vextn..." -ForegroundColor Cyan
     $codeFile = Join-Path $tmpDir "code.tmp"
     Set-Content -Path $codeFile -Value $Code -NoNewline
-    & $targetExe activate --code-file $codeFile
-    if ($LASTEXITCODE -ne 0) { throw "Falha na ativacao (exit $LASTEXITCODE)" }
+    $rc = Invoke-Vextn $targetExe @("activate", "--code-file", $codeFile)
+    if ($rc -ne 0) { throw "Falha na ativacao (exit $rc)" }
   } elseif ($Server -ne "" -and $AuthKey -ne "") {
     Write-Host "A ativar maquina em $Server..." -ForegroundColor Cyan
     $cmdArgs = @("activate", "--server", $Server, "--authkey", $AuthKey)
     if ($Routes -ne "") { $cmdArgs += @("--routes", $Routes) }
     if ($Hostname -ne "") { $cmdArgs += @("--hostname", $Hostname) }
-    & $targetExe @cmdArgs
-    if ($LASTEXITCODE -ne 0) { throw "Falha na ativacao (exit $LASTEXITCODE)" }
+    $rc = Invoke-Vextn $targetExe $cmdArgs
+    if ($rc -ne 0) { throw "Falha na ativacao (exit $rc)" }
   } else {
-    & $targetExe install-watchdog
+    [void](Invoke-Vextn $targetExe @("install-watchdog"))
     Write-Host "vextn Connect instalado em $targetExe. Abra a aplicacao para colar o Codigo de Ativacao." -ForegroundColor Green
   }
 } finally {

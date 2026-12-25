@@ -25,6 +25,8 @@ func RunOnce(ctx context.Context, eng *engine.Engine) Result {
 	if cfg.ServerURL == "" {
 		return Result{Action: "noop", Detail: "maquina ainda nao ativada"}
 	}
+	// Atualizacoes do motor podem recriar atalhos/arranque da interface propria.
+	_ = eng.Sys.HardenEngineUI(ctx)
 	if cfg.UserDisconnected {
 		return Result{Action: "paused", Detail: "tunel desligado manualmente pelo utilizador"}
 	}

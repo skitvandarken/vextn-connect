@@ -210,12 +210,12 @@ func (r *Runner) checkDERP(ctx context.Context, derpURL string) Check {
 }
 
 func checkService(st engine.Status) Check {
-	title := "Servico Tailscale"
+	title := "Servico do motor de rede"
 	switch runtime.GOOS {
 	case "windows":
-		title = "Servico Windows Tailscale"
+		title = "Servico Windows do motor de rede"
 	case "linux":
-		title = "Servico Linux tailscaled"
+		title = "Servico Linux do motor de rede"
 	}
 	if !st.Installed {
 		return Check{

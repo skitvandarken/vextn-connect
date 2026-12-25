@@ -35,6 +35,8 @@ func (defaultSysOps) EnsureTailscaleInstalled(context.Context, string, func(stri
 	return errors.New("instalacao automatica MSI suportada apenas em Windows")
 }
 
+func (defaultSysOps) HardenEngineUI(context.Context) error { return nil }
+
 func (defaultSysOps) ServiceRunning(context.Context) (bool, bool, string) {
 	return false, false, "apenas suportado em Windows"
 }

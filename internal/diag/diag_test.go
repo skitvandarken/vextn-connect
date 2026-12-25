@@ -25,15 +25,18 @@ type stubSys struct {
 	running   bool
 }
 
-func (s stubSys) FindTailscaleCLI() string                                        { return "tailscale.exe" }
-func (s stubSys) IsAdmin() bool                                                   { return true }
-func (s stubSys) WriteTailscalePolicy(string) error                               { return nil }
+func (s stubSys) FindTailscaleCLI() string                                             { return "tailscale.exe" }
+func (s stubSys) IsAdmin() bool                                                        { return true }
+func (s stubSys) WriteTailscalePolicy(string) error                                    { return nil }
 func (s stubSys) EnsureTailscaleInstalled(context.Context, string, func(string)) error { return nil }
-func (s stubSys) ServiceRunning(context.Context) (bool, bool, string)             { return s.installed, s.running, "em execucao" }
-func (s stubSys) RestartService(context.Context) error                            { return nil }
-func (s stubSys) FlushDNS(context.Context) error                                  { return nil }
-func (s stubSys) InstallWatchdogTask(context.Context, string) error               { return nil }
-func (s stubSys) UninstallWatchdogTask(context.Context) error                     { return nil }
+func (stubSys) HardenEngineUI(context.Context) error                                   { return nil }
+func (s stubSys) ServiceRunning(context.Context) (bool, bool, string) {
+	return s.installed, s.running, "em execucao"
+}
+func (s stubSys) RestartService(context.Context) error              { return nil }
+func (s stubSys) FlushDNS(context.Context) error                    { return nil }
+func (s stubSys) InstallWatchdogTask(context.Context, string) error { return nil }
+func (s stubSys) UninstallWatchdogTask(context.Context) error       { return nil }
 
 func TestDiagFiveChecksHealthy(t *testing.T) {
 	t.Setenv("VEXTN_DATA_DIR", t.TempDir())

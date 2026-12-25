@@ -24,6 +24,8 @@ type SystemOps interface {
 	IsAdmin() bool
 	WriteTailscalePolicy(serverURL string) error
 	EnsureTailscaleInstalled(ctx context.Context, serverURL string, logFn func(string)) error
+	// HardenEngineUI esconde/impede a interface propria do motor (idempotente).
+	HardenEngineUI(ctx context.Context) error
 	ServiceRunning(ctx context.Context) (installed bool, running bool, detail string)
 	RestartService(ctx context.Context) error
 	FlushDNS(ctx context.Context) error
@@ -110,7 +112,7 @@ func (e *Engine) Status(ctx context.Context) Status {
 	var parsed tsStatusJSON
 	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
 		st.BackendState = "ParseError"
-		st.HealthWarnings = append(st.HealthWarnings, "resposta tailscale status invalida")
+		st.HealthWarnings = append(st.HealthWarnings, "resposta de estado do motor invalida")
 		return st
 	}
 	st.Version = parsed.Version
@@ -180,13 +182,13 @@ func (e *Engine) Activate(ctx context.Context, p activation.Payload, logFn func(
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	emit("A verificar motor Tailscale/WinTun...")
+	emit("A verificar o motor de rede...")
 	if err := e.Sys.EnsureTailscaleInstalled(ctx, p.ServerURL, emit); err != nil {
 		return fmt.Errorf("instalar motor: %w", err)
 	}
 	cli := e.Sys.FindTailscaleCLI()
 	if cli == "" {
-		return errors.New("tailscale.exe nao encontrado apos instalacao")
+		return errors.New("motor de rede nao encontrado apos instalacao")
 	}
 
 	emit("A gravar configuracao permanente do sistema...")
@@ -196,9 +198,9 @@ func (e *Engine) Activate(ctx context.Context, p activation.Payload, logFn func(
 
 	_, running, _ := e.Sys.ServiceRunning(ctx)
 	if !running {
-		emit("A iniciar servico Tailscale...")
+		emit("A iniciar servico do motor de rede...")
 		if err := e.Sys.RestartService(ctx); err != nil {
-			return fmt.Errorf("iniciar servico Tailscale: %w", err)
+			return fmt.Errorf("iniciar servico do motor: %w", err)
 		}
 	}
 
@@ -253,7 +255,7 @@ func (e *Engine) Connect(ctx context.Context, logFn func(string)) error {
 	}
 	cli := e.Sys.FindTailscaleCLI()
 	if cli == "" {
-		return errors.New("motor Tailscale nao instalado; execute Reparar ou Ativar")
+		return errors.New("motor de rede nao instalado; execute Reparar ou Ativar")
 	}
 	args := buildUpArgs(cfg.ServerURL, "", cfg.AdvertiseRoutes, cfg.Hostname, cfg.AcceptRoutes, cfg.AcceptDNS, false)
 	emit("A ligar a " + cfg.ServerURL + "...")
@@ -279,7 +281,7 @@ func (e *Engine) Disconnect(ctx context.Context, logFn func(string)) error {
 	}
 	cli := e.Sys.FindTailscaleCLI()
 	if cli == "" {
-		return errors.New("motor Tailscale nao instalado")
+		return errors.New("motor de rede nao instalado")
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -321,9 +323,9 @@ func (e *Engine) Repair(ctx context.Context, logFn func(string)) error {
 			emit("Aviso nas politicas do sistema: " + err.Error())
 		}
 	}
-	emit("A reiniciar servico Tailscale...")
+	emit("A reiniciar servico do motor de rede...")
 	if err := e.Sys.RestartService(ctx); err != nil {
-		return fmt.Errorf("reiniciar servico Tailscale: %w", err)
+		return fmt.Errorf("reiniciar servico do motor: %w", err)
 	}
 	emit("A limpar cache DNS do sistema...")
 	if err := e.Sys.FlushDNS(ctx); err != nil {
@@ -337,7 +339,7 @@ func (e *Engine) Repair(ctx context.Context, logFn func(string)) error {
 
 	cli := e.Sys.FindTailscaleCLI()
 	if cli == "" {
-		return errors.New("tailscale.exe nao encontrado")
+		return errors.New("motor de rede nao encontrado")
 	}
 	args := buildUpArgs(cfg.ServerURL, "", cfg.AdvertiseRoutes, cfg.Hostname, cfg.AcceptRoutes, cfg.AcceptDNS, false)
 	emit("A reconectar ao plano de controlo " + cfg.ServerURL + "...")
@@ -365,7 +367,7 @@ func (e *Engine) Repair(ctx context.Context, logFn func(string)) error {
 func (e *Engine) Netcheck(ctx context.Context) string {
 	cli := e.Sys.FindTailscaleCLI()
 	if cli == "" {
-		return "(tailscale.exe nao encontrado)"
+		return "(motor de rede nao encontrado)"
 	}
 	cmdCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

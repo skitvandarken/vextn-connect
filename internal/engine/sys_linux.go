@@ -15,10 +15,10 @@ import (
 )
 
 const (
-	linuxTailscaleSvc     = "tailscaled"
-	linuxWatchdogService  = "/etc/systemd/system/vextn-watchdog.service"
-	linuxWatchdogTimer    = "/etc/systemd/system/vextn-watchdog.timer"
-	linuxPolicyEnvFile    = "/etc/vextn/control-plane.env"
+	linuxTailscaleSvc    = "tailscaled"
+	linuxWatchdogService = "/etc/systemd/system/vextn-watchdog.service"
+	linuxWatchdogTimer   = "/etc/systemd/system/vextn-watchdog.timer"
+	linuxPolicyEnvFile   = "/etc/vextn/control-plane.env"
 )
 
 type defaultRunner struct{}
@@ -68,10 +68,10 @@ func (s defaultSysOps) EnsureTailscaleInstalled(ctx context.Context, _ string, l
 		return nil
 	}
 	if os.Geteuid() != 0 {
-		return errors.New("privilegios de administrador (root/pkexec) necessarios para instalar o motor Tailscale")
+		return errors.New("privilegios de administrador (root/pkexec) necessarios para instalar o motor de rede")
 	}
 	if logFn != nil {
-		logFn("A instalar o motor oficial Tailscale para Linux...")
+		logFn("A instalar o motor de rede para Linux...")
 	}
 	instCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -81,16 +81,18 @@ if command -v curl >/dev/null 2>&1; then
 elif command -v wget >/dev/null 2>&1; then
   wget -qO- https://tailscale.com/install.sh | sh
 else
-  echo "curl ou wget necessario para transferir o instalador oficial Tailscale" >&2
+  echo "curl ou wget necessario para transferir o instalador do motor" >&2
   exit 1
 fi
 `
 	out, err := (defaultRunner{}).Run(instCtx, "sh", "-c", script)
 	if err != nil {
-		return fmt.Errorf("instalar Tailscale Linux: %v (%s)", err, strings.TrimSpace(out))
+		return fmt.Errorf("instalar motor Linux: %v (%s)", err, strings.TrimSpace(out))
 	}
 	return nil
 }
+
+func (defaultSysOps) HardenEngineUI(context.Context) error { return nil }
 
 func (defaultSysOps) ServiceRunning(ctx context.Context) (bool, bool, string) {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -119,7 +121,7 @@ func (defaultSysOps) ServiceRunning(ctx context.Context) (bool, bool, string) {
 
 func (s defaultSysOps) RestartService(ctx context.Context) error {
 	if os.Geteuid() != 0 {
-		return errors.New("privilegios de administrador (root/pkexec) necessarios para reiniciar tailscaled")
+		return errors.New("privilegios de administrador (root/pkexec) necessarios para reiniciar o servico do motor")
 	}
 	r := defaultRunner{}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -127,7 +129,7 @@ func (s defaultSysOps) RestartService(ctx context.Context) error {
 	_, _ = r.Run(cctx, "systemctl", "enable", linuxTailscaleSvc)
 	out, err := r.Run(cctx, "systemctl", "restart", linuxTailscaleSvc)
 	if err != nil {
-		return fmt.Errorf("systemctl restart tailscaled: %v (%s)", err, strings.TrimSpace(out))
+		return fmt.Errorf("reiniciar servico do motor: %v (%s)", err, strings.TrimSpace(out))
 	}
 	for i := 0; i < 12; i++ {
 		_, running, _ := s.ServiceRunning(cctx)
@@ -136,7 +138,7 @@ func (s defaultSysOps) RestartService(ctx context.Context) error {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	return errors.New("servico tailscaled nao ficou ativo apos reinicio")
+	return errors.New("servico do motor nao ficou ativo apos reinicio")
 }
 
 func (defaultSysOps) FlushDNS(ctx context.Context) error {

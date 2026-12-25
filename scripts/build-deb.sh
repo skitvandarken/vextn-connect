@@ -32,12 +32,12 @@ Section: net
 Priority: optional
 Architecture: ${ARCH}
 Maintainer: SpaceAll vextn <ops@vextn.com>
-Depends: systemd | policykit-1 | pkexec
-Recommends: curl, xdg-utils
+Depends: systemd | policykit-1 | pkexec, curl | wget
+Recommends: xdg-utils
 Homepage: https://vextn.com
 Description: Cliente Linux para a rede privada vextn
  Aplicacao grafica e CLI para ligar, diagnosticar e reparar maquinas Linux
- na rede privada vextn (Headscale/Tailscale), com auto-recuperacao systemd.
+ na rede privada vextn com motor de rede incluido e auto-recuperacao systemd.
 EOF
 
 cat >"$STAGE/DEBIAN/postinst" <<'EOF'
@@ -49,6 +49,8 @@ fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
 fi
+# Motor de rede: instalado na instalacao (melhor esforco; a ativacao tenta de novo se falhar).
+/usr/bin/vextn-connect install-engine >/dev/null 2>&1 || true
 if [ -d /run/systemd/system ]; then
   /usr/bin/vextn-connect install-watchdog >/dev/null 2>&1 || true
 fi

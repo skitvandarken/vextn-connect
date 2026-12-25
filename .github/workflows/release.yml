@@ -116,6 +116,25 @@ jobs:
           }
           Remove-Item $pfx -Force
 
+      - name: Fetch and verify pinned network engine MSIs
+        shell: pwsh
+        env:
+          ENGINE_VERSION: '1.106.6'
+          ENGINE_SHA256_AMD64: '9b7bef47bc3b6eb717118fc591413321eb0737c59b801c5347ec71dd25cab38b'
+          ENGINE_SHA256_ARM64: 'a1eee062b29e7cb4464e212d29aa7f2c7dad526ba2ac710d1d8070515e0b0e99'
+        run: |
+          New-Item -ItemType Directory -Path installer/engine -Force | Out-Null
+          foreach ($a in @(@{n='amd64'; h=$env:ENGINE_SHA256_AMD64}, @{n='arm64'; h=$env:ENGINE_SHA256_ARM64})) {
+            $f = "installer/engine/engine-$($a.n).msi"
+            Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-$($env:ENGINE_VERSION)-$($a.n).msi" -OutFile $f -UseBasicParsing
+            $got = (Get-FileHash $f -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($got -ne $a.h) { throw "SHA-256 do motor $($a.n) nao confere: $got" }
+            $sig = Get-AuthenticodeSignature $f
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Tailscale Inc') { throw "Assinatura do motor $($a.n) invalida: $($sig.Status)" }
+            Write-Host "Motor $($a.n) verificado (SHA-256 + Authenticode)."
+            Copy-Item $f "dist/vextn-engine-windows-$($a.n).msi" -Force
+          }
+
       - name: Build Inno Setup installer (amd64)
         shell: pwsh
         run: |
@@ -123,7 +142,7 @@ jobs:
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
-          & $iscc "/DAppVersion=${{ needs.prepare.outputs.clean }}" "/DSourceExe=..\dist\vextn-connect-windows-amd64.exe" installer\vextn-connect.iss
+          & $iscc "/DAppVersion=${{ needs.prepare.outputs.clean }}" "/DSourceExe=..\dist\vextn-connect-windows-amd64.exe" "/DEngineMsi=engine\engine-amd64.msi" installer\vextn-connect.iss
           Copy-Item "dist/vextn-connect-setup-${{ needs.prepare.outputs.clean }}-amd64.exe" "dist/vextn-connect-setup-amd64.exe" -Force
 
       - name: Optional Authenticode Code Signing (installer)

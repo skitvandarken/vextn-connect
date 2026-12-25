@@ -543,9 +543,9 @@ const linuxGUIHTML = `<!doctype html>
 
   <div class="card">
     <div class="card-title">Ativar ou reativar máquina (sem conta no portal)</div>
-    <div class="small">Cole o Código de Ativação vextn (<code>vextn1:…</code>) ou o comando <code>tailscale up</code> gerado na aba Chaves:</div>
+    <div class="small">Cole o Código de Ativação vextn (<code>vextn1:…</code>) ou o comando de ativação gerado na aba Chaves do portal:</div>
     <div class="row">
-      <input id="codeInput" type="text" placeholder="vextn1:... ou tailscale up --login-server=... --authkey=..." autocomplete="off" />
+      <input id="codeInput" type="text" placeholder="vextn1:... ou comando de ativação do portal" autocomplete="off" />
       <button class="btn-primary" type="button" data-act onclick="runActivate()">Ativar / Reativar</button>
     </div>
     <div class="small">A chave de ativação é usada apenas uma vez e nunca é guardada no disco.</div>
@@ -687,7 +687,7 @@ async function runPost(path, msg, bodyObj) {
 async function runActivate() {
   const inp = document.getElementById('codeInput');
   const code = inp.value.trim();
-  if (!code) { showBanner('err', 'Cole um Código de Ativação vextn1:... ou comando tailscale up.'); return; }
+  if (!code) { showBanner('err', 'Cole um Código de Ativação vextn1:... ou o comando de ativação do portal.'); return; }
   inp.value = '';
   await runPost('/api/activate', 'A ativar máquina na rede privada vextn…', { code });
 }

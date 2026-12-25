@@ -2,6 +2,10 @@
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif
+#ifndef EngineMsi
+  ; MSI oficial do motor de rede (descarregado e verificado no build; ver release.yml)
+  #define EngineMsi "engine\engine-amd64.msi"
+#endif
 #ifndef SourceExe
   #define SourceExe "..\dist\vextn-connect-windows-amd64.exe"
 #endif
@@ -37,6 +41,8 @@ Name: "autostart"; Description: "Iniciar vextn Connect na bandeja ao iniciar ses
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "vextn-connect.exe"; Flags: ignoreversion
+; Motor embutido: a instalacao funciona offline. O MSI ja vem comprimido, por isso sem recompressao.
+Source: "{#EngineMsi}"; DestDir: "{app}\engine"; DestName: "engine-amd64.msi"; Flags: ignoreversion nocompression
 
 [Icons]
 Name: "{group}\vextn Connect"; Filename: "{app}\vextn-connect.exe"
@@ -47,6 +53,8 @@ Name: "{autodesktop}\vextn Connect"; Filename: "{app}\vextn-connect.exe"; Tasks:
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "vextnConnect"; ValueData: """{app}\vextn-connect.exe"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
+; 1) Motor de rede em modo silencioso, sem ecras de login/arranque e sem interface propria.
+Filename: "{app}\vextn-connect.exe"; Parameters: "install-engine"; StatusMsg: "A instalar o motor de rede..."; Flags: runhidden waituntilterminated
 Filename: "{app}\vextn-connect.exe"; Parameters: "install-watchdog"; Flags: runhidden waituntilterminated
 Filename: "{app}\vextn-connect.exe"; Description: "Abrir vextn Connect"; Flags: nowait postinstall skipifsilent
 

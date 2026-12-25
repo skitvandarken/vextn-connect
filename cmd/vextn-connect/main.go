@@ -53,6 +53,8 @@ func main() {
 		if res.Action == "failed" {
 			os.Exit(1)
 		}
+	case "install-engine":
+		err = cmdInstallEngine(ctx, eng, args)
 	case "install-watchdog":
 		exe, e := os.Executable()
 		if e != nil {
@@ -89,7 +91,7 @@ func main() {
 
 func cmdActivate(ctx context.Context, eng *engine.Engine, args []string) error {
 	fs := flag.NewFlagSet("activate", flag.ContinueOnError)
-	code := fs.String("code", "", "Codigo de ativacao vextn1:... ou comando tailscale up")
+	code := fs.String("code", "", "Codigo de ativacao vextn1:... ou comando de ativacao gerado no portal")
 	codeFile := fs.String("code-file", "", "Ficheiro temporario contendo o codigo (apagado apos leitura)")
 	server := fs.String("server", "", "URL do plano de controlo (ex.: https://acme.ctrl.vextn.com)")
 	authKey := fs.String("authkey", "", "Pre-auth key emitida pelo portal")
@@ -224,10 +226,39 @@ Uso:
   vextn-connect.exe repair              Repara servico, politicas, DNS e reconecta
   vextn-connect.exe connect             Liga usando a configuracao guardada
   vextn-connect.exe disconnect          Desliga o tunel (pausa o watchdog)
+  vextn-connect.exe install-engine      Instala o motor de rede em modo silencioso (sem janelas)
   vextn-connect.exe watchdog            Executa uma passagem de auto-recuperacao
   vextn-connect.exe install-watchdog    Regista tarefa agendada de auto-recuperacao (SYSTEM)
   vextn-connect.exe uninstall-watchdog  Remove tarefa agendada de auto-recuperacao
   vextn-connect.exe encode-code         Gera um codigo compacto vextn1:...
   vextn-connect.exe version             Mostra versao do binario
 `)
+}
+
+// cmdInstallEngine instala o motor de rede em modo silencioso (usado pelos
+// instaladores, antes da ativacao), esconde a interface propria do motor e
+// garante que o servico esta a correr.
+func cmdInstallEngine(ctx context.Context, eng *engine.Engine, args []string) error {
+	fs := flag.NewFlagSet("install-engine", flag.ContinueOnError)
+	server := fs.String("server", "", "URL do plano de controlo (opcional)")
+	msi := fs.String("msi", "", "Caminho do MSI do motor (Windows; por omissao usa o embutido)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *msi != "" {
+		os.Setenv("VEXTN_ENGINE_MSI", *msi)
+	}
+	if err := eng.Sys.EnsureTailscaleInstalled(ctx, *server, logStdout); err != nil {
+		return fmt.Errorf("instalar motor: %w", err)
+	}
+	if err := eng.Sys.HardenEngineUI(ctx); err != nil {
+		logStdout("Aviso ao ocultar interface do motor: " + err.Error())
+	}
+	if _, running, _ := eng.Sys.ServiceRunning(ctx); !running {
+		if err := eng.Sys.RestartService(ctx); err != nil {
+			return fmt.Errorf("iniciar servico do motor: %w", err)
+		}
+	}
+	logStdout("Motor de rede instalado e ativo.")
+	return nil
 }

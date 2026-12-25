@@ -24,15 +24,18 @@ func (stubGUIRunner) Run(_ context.Context, _ string, args ...string) (string, e
 
 type stubGUISys struct{}
 
-func (stubGUISys) FindTailscaleCLI() string                                        { return "/usr/bin/tailscale" }
-func (stubGUISys) IsAdmin() bool                                                   { return true }
-func (stubGUISys) WriteTailscalePolicy(string) error                               { return nil }
+func (stubGUISys) FindTailscaleCLI() string                                             { return "/usr/bin/tailscale" }
+func (stubGUISys) IsAdmin() bool                                                        { return true }
+func (stubGUISys) WriteTailscalePolicy(string) error                                    { return nil }
 func (stubGUISys) EnsureTailscaleInstalled(context.Context, string, func(string)) error { return nil }
-func (stubGUISys) ServiceRunning(context.Context) (bool, bool, string)             { return true, true, "em execucao" }
-func (stubGUISys) RestartService(context.Context) error                            { return nil }
-func (stubGUISys) FlushDNS(context.Context) error                                  { return nil }
-func (stubGUISys) InstallWatchdogTask(context.Context, string) error               { return nil }
-func (stubGUISys) UninstallWatchdogTask(context.Context) error                     { return nil }
+func (stubGUISys) HardenEngineUI(context.Context) error                                 { return nil }
+func (stubGUISys) ServiceRunning(context.Context) (bool, bool, string) {
+	return true, true, "em execucao"
+}
+func (stubGUISys) RestartService(context.Context) error              { return nil }
+func (stubGUISys) FlushDNS(context.Context) error                    { return nil }
+func (stubGUISys) InstallWatchdogTask(context.Context, string) error { return nil }
+func (stubGUISys) UninstallWatchdogTask(context.Context) error       { return nil }
 
 func TestLinuxGUITokenGuardAndStatusEndpoint(t *testing.T) {
 	t.Setenv("VEXTN_DATA_DIR", t.TempDir())

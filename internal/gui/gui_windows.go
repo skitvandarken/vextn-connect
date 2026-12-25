@@ -28,43 +28,43 @@ var (
 	shell32  = syscall.NewLazyDLL("shell32.dll")
 	comctl32 = syscall.NewLazyDLL("comctl32.dll")
 
-	procRegisterClassExW          = user32.NewProc("RegisterClassExW")
-	procCreateWindowExW           = user32.NewProc("CreateWindowExW")
-	procDefWindowProcW            = user32.NewProc("DefWindowProcW")
-	procShowWindow                = user32.NewProc("ShowWindow")
-	procUpdateWindow              = user32.NewProc("UpdateWindow")
-	procGetMessageW               = user32.NewProc("GetMessageW")
-	procTranslateMessage          = user32.NewProc("TranslateMessage")
-	procDispatchMessageW          = user32.NewProc("DispatchMessageW")
-	procPostQuitMessage           = user32.NewProc("PostQuitMessage")
-	procDestroyWindow             = user32.NewProc("DestroyWindow")
-	procPostMessageW              = user32.NewProc("PostMessageW")
-	procSendMessageW              = user32.NewProc("SendMessageW")
-	procSetWindowTextW            = user32.NewProc("SetWindowTextW")
-	procGetWindowTextLengthW      = user32.NewProc("GetWindowTextLengthW")
-	procGetWindowTextW            = user32.NewProc("GetWindowTextW")
-	procEnableWindow              = user32.NewProc("EnableWindow")
-	procLoadCursorW               = user32.NewProc("LoadCursorW")
-	procMessageBoxW               = user32.NewProc("MessageBoxW")
-	procFindWindowW               = user32.NewProc("FindWindowW")
-	procSetForegroundWindow       = user32.NewProc("SetForegroundWindow")
-	procSetTimer                  = user32.NewProc("SetTimer")
-	procKillTimer                 = user32.NewProc("KillTimer")
-	procCreatePopupMenu           = user32.NewProc("CreatePopupMenu")
-	procAppendMenuW               = user32.NewProc("AppendMenuW")
-	procTrackPopupMenu            = user32.NewProc("TrackPopupMenu")
-	procDestroyMenu               = user32.NewProc("DestroyMenu")
-	procGetCursorPos              = user32.NewProc("GetCursorPos")
-	procCreateIconFromResourceEx  = user32.NewProc("CreateIconFromResourceEx")
-	procGetDpiForSystem           = user32.NewProc("GetDpiForSystem")
-	procSetProcessDpiAwareCtx     = user32.NewProc("SetProcessDpiAwarenessContext")
-	procGetSystemMetrics          = user32.NewProc("GetSystemMetrics")
-	procGetModuleHandleW          = kernel32.NewProc("GetModuleHandleW")
-	procCreateMutexW              = kernel32.NewProc("CreateMutexW")
-	procCreateFontW               = gdi32.NewProc("CreateFontW")
-	procGetStockObject            = gdi32.NewProc("GetStockObject")
-	procShellNotifyIconW          = shell32.NewProc("Shell_NotifyIconW")
-	procInitCommonControlsEx      = comctl32.NewProc("InitCommonControlsEx")
+	procRegisterClassExW         = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW          = user32.NewProc("CreateWindowExW")
+	procDefWindowProcW           = user32.NewProc("DefWindowProcW")
+	procShowWindow               = user32.NewProc("ShowWindow")
+	procUpdateWindow             = user32.NewProc("UpdateWindow")
+	procGetMessageW              = user32.NewProc("GetMessageW")
+	procTranslateMessage         = user32.NewProc("TranslateMessage")
+	procDispatchMessageW         = user32.NewProc("DispatchMessageW")
+	procPostQuitMessage          = user32.NewProc("PostQuitMessage")
+	procDestroyWindow            = user32.NewProc("DestroyWindow")
+	procPostMessageW             = user32.NewProc("PostMessageW")
+	procSendMessageW             = user32.NewProc("SendMessageW")
+	procSetWindowTextW           = user32.NewProc("SetWindowTextW")
+	procGetWindowTextLengthW     = user32.NewProc("GetWindowTextLengthW")
+	procGetWindowTextW           = user32.NewProc("GetWindowTextW")
+	procEnableWindow             = user32.NewProc("EnableWindow")
+	procLoadCursorW              = user32.NewProc("LoadCursorW")
+	procMessageBoxW              = user32.NewProc("MessageBoxW")
+	procFindWindowW              = user32.NewProc("FindWindowW")
+	procSetForegroundWindow      = user32.NewProc("SetForegroundWindow")
+	procSetTimer                 = user32.NewProc("SetTimer")
+	procKillTimer                = user32.NewProc("KillTimer")
+	procCreatePopupMenu          = user32.NewProc("CreatePopupMenu")
+	procAppendMenuW              = user32.NewProc("AppendMenuW")
+	procTrackPopupMenu           = user32.NewProc("TrackPopupMenu")
+	procDestroyMenu              = user32.NewProc("DestroyMenu")
+	procGetCursorPos             = user32.NewProc("GetCursorPos")
+	procCreateIconFromResourceEx = user32.NewProc("CreateIconFromResourceEx")
+	procGetDpiForSystem          = user32.NewProc("GetDpiForSystem")
+	procSetProcessDpiAwareCtx    = user32.NewProc("SetProcessDpiAwarenessContext")
+	procGetSystemMetrics         = user32.NewProc("GetSystemMetrics")
+	procGetModuleHandleW         = kernel32.NewProc("GetModuleHandleW")
+	procCreateMutexW             = kernel32.NewProc("CreateMutexW")
+	procCreateFontW              = gdi32.NewProc("CreateFontW")
+	procGetStockObject           = gdi32.NewProc("GetStockObject")
+	procShellNotifyIconW         = shell32.NewProc("Shell_NotifyIconW")
+	procInitCommonControlsEx     = comctl32.NewProc("InitCommonControlsEx")
 )
 
 const (
@@ -212,16 +212,16 @@ type app struct {
 	actionButtons []uintptr
 	dpi           int32
 
-	mu          sync.Mutex
-	busy        bool
-	lastStatus  engine.Status
-	lastReport  *diag.Report
-	statusText  string
-	metaText    string
-	logText     string
-	trayTip     string
-	quitting    bool
-	trayAdded   bool
+	mu         sync.Mutex
+	busy       bool
+	lastStatus engine.Status
+	lastReport *diag.Report
+	statusText string
+	metaText   string
+	logText    string
+	trayTip    string
+	quitting   bool
+	trayAdded  bool
 }
 
 var globalApp *app
@@ -374,7 +374,7 @@ func (a *app) buildControls(hInst uintptr) {
 
 	// Seccao 2: Ativacao / Reativacao
 	a.createCtrl(hInst, "BUTTON", "Ativar ou reativar maquina (sem conta no portal)", wsChild|wsVisible|bsGroupBox, pad, a.s(178), innerW, a.s(108), 0, a.hFontBold)
-	a.createCtrl(hInst, "STATIC", "Cole o Codigo de Ativacao vextn (vextn1:...) ou o comando 'tailscale up' gerado pelo administrador:", wsChild|wsVisible, pad+a.s(14), a.s(202), innerW-a.s(28), a.s(20), 0, a.hFont)
+	a.createCtrl(hInst, "STATIC", "Cole o Codigo de Ativacao vextn (vextn1:...) ou o comando de ativacao gerado no portal:", wsChild|wsVisible, pad+a.s(14), a.s(202), innerW-a.s(28), a.s(20), 0, a.hFont)
 	a.hEditCode = a.createCtrlEx(hInst, wsExClientEdge, "EDIT", "", wsChild|wsVisible|wsTabStop|esAutoHScroll, pad+a.s(14), a.s(226), a.s(462), a.s(28), idEditCode, a.hFontMono)
 	bActivate := a.createCtrl(hInst, "BUTTON", "Ativar / Reativar", wsChild|wsVisible|wsTabStop|bsPushButton, pad+a.s(486), a.s(224), a.s(152), a.s(32), idBtnActivate, a.hFontBold)
 	a.createCtrl(hInst, "STATIC", "Nota: a chave de ativacao e usada apenas uma vez e nunca e guardada no disco.", wsChild|wsVisible, pad+a.s(14), a.s(260), innerW-a.s(28), a.s(18), 0, a.hFont)
@@ -726,7 +726,7 @@ func (a *app) runDiagnose() {
 
 func (a *app) runRepair() {
 	if !a.eng.Sys.IsAdmin() {
-		if !a.confirmUAC("A reparacao completa reinicia o servico Windows Tailscale e reaplica as politicas de rede.\n\nDeseja autorizar privilegios de Administrador (UAC)?") {
+		if !a.confirmUAC("A reparacao completa reinicia o servico do motor de rede e reaplica as politicas de rede.\n\nDeseja autorizar privilegios de Administrador (UAC)?") {
 			return
 		}
 		if err := engine.ElevateSelf([]string{"repair"}); err != nil {
@@ -774,7 +774,7 @@ func (a *app) runActivate() {
 	}
 
 	if !a.eng.Sys.IsAdmin() {
-		if !a.confirmUAC("A ativacao grava as politicas Windows e liga o servico Tailscale em modo permanente.\n\nDeseja autorizar privilegios de Administrador (UAC)?") {
+		if !a.confirmUAC("A ativacao grava as politicas Windows e liga o servico do motor de rede em modo permanente.\n\nDeseja autorizar privilegios de Administrador (UAC)?") {
 			return
 		}
 		// Passa codigo via ficheiro temporario (nunca em argumentos de processo).

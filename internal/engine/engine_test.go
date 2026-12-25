@@ -41,6 +41,8 @@ func (s *fakeSys) WriteTailscalePolicy(u string) error {
 	s.policyURL = u
 	return nil
 }
+func (s *fakeSys) HardenEngineUI(context.Context) error { return nil }
+
 func (s *fakeSys) EnsureTailscaleInstalled(_ context.Context, _ string, _ func(string)) error {
 	s.installed = true
 	if s.cli == "" {
