@@ -16,6 +16,7 @@ import (
 
 	"github.com/skitvandarken/vextn-connect/internal/activation"
 	"github.com/skitvandarken/vextn-connect/internal/assets"
+	"github.com/skitvandarken/vextn-connect/internal/config"
 	"github.com/skitvandarken/vextn-connect/internal/diag"
 	"github.com/skitvandarken/vextn-connect/internal/engine"
 	"github.com/skitvandarken/vextn-connect/internal/version"
@@ -32,6 +33,8 @@ var (
 	procCreateWindowExW          = user32.NewProc("CreateWindowExW")
 	procDefWindowProcW           = user32.NewProc("DefWindowProcW")
 	procShowWindow               = user32.NewProc("ShowWindow")
+	procShowWindowAsync          = user32.NewProc("ShowWindowAsync")
+	procRegisterWindowMessageW   = user32.NewProc("RegisterWindowMessageW")
 	procUpdateWindow             = user32.NewProc("UpdateWindow")
 	procGetMessageW              = user32.NewProc("GetMessageW")
 	procTranslateMessage         = user32.NewProc("TranslateMessage")
@@ -98,6 +101,7 @@ const (
 	wmApp       = 0x8000
 	wmAppTray   = wmApp + 1
 	wmAppSyncUI = wmApp + 2
+	wmAppShow   = wmApp + 3
 
 	swShow    = 5
 	swHide    = 0
@@ -195,6 +199,17 @@ type notifyIconDataW struct {
 	szTip            [128]uint16
 }
 
+const (
+	trayOpAdd = iota
+	trayOpModify
+	trayOpRemove
+)
+
+type trayOp struct {
+	kind int
+	tip  string
+}
+
 type app struct {
 	eng  *engine.Engine
 	diag *diag.Runner
@@ -222,19 +237,27 @@ type app struct {
 	trayTip    string
 	quitting   bool
 	trayAdded  bool
+
+	trayCh     chan trayOp
+	trayDone   chan struct{}
+	taskbarMsg uint32
 }
 
 var globalApp *app
 
 func Run(eng *engine.Engine) error {
-	// Garantir instancia unica da GUI.
+	config.AppendLog("info", "gui: a iniciar "+version.Full())
+	// Garantir instancia unica da GUI. Nunca chamar API sincrona para a janela
+	// existente: se ela estiver ocupada, esta segunda instancia tambem ficaria
+	// presa e o Windows marcaria as duas como "Nao Responder".
 	mtxName, _ := syscall.UTF16PtrFromString(`Local\vextn-connect-gui`)
 	_, _, lastErr := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(mtxName)))
 	if errno, ok := lastErr.(syscall.Errno); ok && errno == errorAlreadyExists {
 		cls, _ := syscall.UTF16PtrFromString("VextnConnectWindow")
 		if existing, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(cls)), 0); existing != 0 {
-			procShowWindow.Call(existing, swRestore)
-			procSetForegroundWindow.Call(existing)
+			procShowWindowAsync.Call(existing, swRestore)
+			procPostMessageW.Call(existing, wmAppShow, 0, 0)
+			config.AppendLog("info", "gui: instancia ja em execucao; pedido de foco enviado")
 		}
 		return nil
 	}
@@ -305,18 +328,33 @@ func Run(eng *engine.Engine) error {
 		return fmt.Errorf("CreateWindowExW: %v", err)
 	}
 	a.hwnd = hwnd
+	config.AppendLog("info", "gui: janela criada")
 	if a.hIcon != 0 {
 		procSendMessageW.Call(hwnd, wmSetIcon, 0, a.hIcon)
 		procSendMessageW.Call(hwnd, wmSetIcon, 1, a.hIcon)
 	}
 
+	a.trayCh = make(chan trayOp, 64)
+	a.trayDone = make(chan struct{})
+	go a.trayWorker()
+	if msgName, err := syscall.UTF16PtrFromString("TaskbarCreated"); err == nil {
+		if r, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(msgName))); r != 0 {
+			a.taskbarMsg = uint32(r)
+		}
+	}
+
 	a.initFonts()
 	a.buildControls(hInst)
-	a.addTrayIcon()
 	procSetTimer.Call(hwnd, idTimerRefresh, 15000, 0)
 
+	// Mostrar a janela antes de qualquer chamada ao explorador (bandeja).
+	// Shell_NotifyIconW e sincrono com o explorer; se o ambiente de trabalho
+	// estiver lento, a janela continua a responder porque a bandeja corre num
+	// fio proprio (trayWorker).
 	procShowWindow.Call(hwnd, swShow)
 	procUpdateWindow.Call(hwnd)
+	config.AppendLog("info", "gui: janela visivel")
+	a.addTrayIcon()
 
 	a.refreshAsync()
 
@@ -328,6 +366,17 @@ func Run(eng *engine.Engine) error {
 		}
 		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+	}
+
+	// Remocao best-effort do icone, sem prender o encerramento se o explorer
+	// estiver bloqueado.
+	if a.trayCh != nil {
+		a.removeTrayIcon()
+		close(a.trayCh)
+		select {
+		case <-a.trayDone:
+		case <-time.After(400 * time.Millisecond):
+		}
 	}
 	return nil
 }
@@ -417,6 +466,11 @@ func wndProc(hwnd uintptr, umsg uint32, wParam, lParam uintptr) uintptr {
 		r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(umsg), wParam, lParam)
 		return r
 	}
+	if a.taskbarMsg != 0 && umsg == a.taskbarMsg {
+		// O explorer reiniciou: voltar a registar o icone.
+		a.queueTray(trayOp{kind: trayOpAdd, tip: "vextn Connect"})
+		return 0
+	}
 	switch umsg {
 	case wmTimer:
 		if wParam == idTimerRefresh {
@@ -425,6 +479,9 @@ func wndProc(hwnd uintptr, umsg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmAppSyncUI:
 		a.applyUIState()
+		return 0
+	case wmAppShow:
+		a.showMainWindow()
 		return 0
 	case wmAppTray:
 		switch uint32(lParam) {
@@ -511,41 +568,98 @@ func (a *app) showTrayMenu() {
 }
 
 func (a *app) addTrayIcon() {
-	var nid notifyIconDataW
-	nid.cbSize = uint32(unsafe.Sizeof(nid))
-	nid.hWnd = a.hwnd
-	nid.uID = 1
-	nid.uFlags = nifMsg | nifIcon | nifTip
-	nid.uCallbackMessage = wmAppTray
-	nid.hIcon = a.hIcon
-	copyUTF16(nid.szTip[:], "vextn Connect")
-	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
-	a.trayAdded = true
+	a.queueTray(trayOp{kind: trayOpAdd, tip: "vextn Connect"})
 }
 
 func (a *app) updateTrayTip(tip string) {
-	if !a.trayAdded {
-		return
-	}
-	var nid notifyIconDataW
-	nid.cbSize = uint32(unsafe.Sizeof(nid))
-	nid.hWnd = a.hwnd
-	nid.uID = 1
-	nid.uFlags = nifTip
-	copyUTF16(nid.szTip[:], tip)
-	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+	a.queueTray(trayOp{kind: trayOpModify, tip: tip})
 }
 
 func (a *app) removeTrayIcon() {
-	if !a.trayAdded {
+	a.queueTray(trayOp{kind: trayOpRemove})
+}
+
+func (a *app) queueTray(op trayOp) {
+	if a.trayCh == nil {
 		return
 	}
+	// Nunca bloquear o fio da interface se o fio da bandeja estiver preso no
+	// explorer: as operacoes antigas sao descartadas e o estado mais recente
+	// volta a ser enviado no proximo refrescamento (15 s).
+	select {
+	case a.trayCh <- op:
+	default:
+	}
+}
+
+func (a *app) shellNotify(flag uint32, tip string, icon uintptr) bool {
 	var nid notifyIconDataW
 	nid.cbSize = uint32(unsafe.Sizeof(nid))
 	nid.hWnd = a.hwnd
 	nid.uID = 1
-	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
-	a.trayAdded = false
+	switch flag {
+	case nimAdd:
+		nid.uFlags = nifMsg | nifIcon | nifTip
+		nid.uCallbackMessage = wmAppTray
+		nid.hIcon = icon
+		copyUTF16(nid.szTip[:], tip)
+	case nimModify:
+		nid.uFlags = nifTip
+		copyUTF16(nid.szTip[:], tip)
+	}
+	r, _, _ := procShellNotifyIconW.Call(uintptr(flag), uintptr(unsafe.Pointer(&nid)))
+	return r != 0
+}
+
+func (a *app) isTrayAdded() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.trayAdded
+}
+
+func (a *app) setTrayAdded(v bool) {
+	a.mu.Lock()
+	a.trayAdded = v
+	a.mu.Unlock()
+}
+
+// trayWorker e o unico fio que fala com o explorer para o icone da bandeja.
+// Se o explorer estiver lento ou reiniciar, so este fio espera; a janela e o
+// resto da aplicacao continuam a responder.
+func (a *app) trayWorker() {
+	defer close(a.trayDone)
+	added := false
+	for op := range a.trayCh {
+		switch op.kind {
+		case trayOpAdd:
+			if added {
+				continue
+			}
+			ok := a.shellNotify(nimAdd, op.tip, a.hIcon)
+			for attempt := 0; !ok && attempt < 15; attempt++ {
+				time.Sleep(2 * time.Second)
+				ok = a.shellNotify(nimAdd, op.tip, a.hIcon)
+			}
+			added = ok
+			a.setTrayAdded(ok)
+			if ok {
+				config.AppendLog("info", "gui: icone da bandeja registado")
+			} else {
+				config.AppendLog("warn", "gui: nao foi possivel registar o icone da bandeja")
+			}
+		case trayOpModify:
+			if !added {
+				continue
+			}
+			a.shellNotify(nimModify, op.tip, 0)
+		case trayOpRemove:
+			if added {
+				a.shellNotify(nimDelete, "", 0)
+				added = false
+				a.setTrayAdded(false)
+			}
+		}
+	}
 }
 
 func (a *app) setBusy(busy bool) bool {
@@ -673,8 +787,10 @@ func (a *app) runConnect() {
 			a.setBusy(false)
 			a.postSync()
 		}()
+		config.AppendLog("info", "gui: ligar")
 		err := a.eng.Connect(context.Background(), a.appendLogLine)
 		if err != nil {
+			config.AppendLog("error", "gui: ligar: "+err.Error())
 			a.appendLogLine("ERRO: " + err.Error())
 		}
 		a.storeStatus(a.eng.Status(context.Background()))
@@ -694,8 +810,10 @@ func (a *app) runDisconnect() {
 			a.setBusy(false)
 			a.postSync()
 		}()
+		config.AppendLog("info", "gui: desligar")
 		err := a.eng.Disconnect(context.Background(), a.appendLogLine)
 		if err != nil {
+			config.AppendLog("error", "gui: desligar: "+err.Error())
 			a.appendLogLine("ERRO: " + err.Error())
 		}
 		a.storeStatus(a.eng.Status(context.Background()))
@@ -753,7 +871,9 @@ func (a *app) runRepair() {
 			a.setBusy(false)
 			a.postSync()
 		}()
+		config.AppendLog("info", "gui: reparar ligacao")
 		if err := a.eng.Repair(context.Background(), a.appendLogLine); err != nil {
+			config.AppendLog("error", "gui: reparar: "+err.Error())
 			a.appendLogLine("FALHA: " + err.Error())
 		}
 		rep := a.diag.Run(context.Background(), false)
@@ -811,7 +931,9 @@ func (a *app) runActivate() {
 			a.setBusy(false)
 			a.postSync()
 		}()
+		config.AppendLog("info", "gui: ativar maquina")
 		if err := a.eng.Activate(context.Background(), payload, a.appendLogLine); err != nil {
+			config.AppendLog("error", "gui: ativar: "+err.Error())
 			a.appendLogLine("FALHA: " + err.Error())
 		} else {
 			if exe, e := os.Executable(); e == nil {
