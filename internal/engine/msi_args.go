@@ -13,7 +13,7 @@ func EngineMSIArgs(msiPath, serverURL string) []string {
 		"TS_NOLAUNCH=1",            // nao abrir o cliente no fim da instalacao
 		"TS_WINUI=0",               // nao instalar a interface em janela (WinUI/Windows App SDK)
 		"TS_UNATTENDEDMODE=always", // servico ativo sem sessao e sem opcao de desligar
-		"TS_ALLOWINCOMINGCONNECTIONS=never",
+		"TS_ALLOWINCOMINGCONNECTIONS=always",
 		"TS_INSTALLUPDATES=never", // atualizacoes controladas pela vextn
 		"TS_PREFERENCESMENU=hide",
 		"TS_EXITNODEMENU=hide",

@@ -349,6 +349,42 @@ func killEngineProcesses(ctx context.Context) {
 	}
 }
 
+func clearEngineFileLocks(ctx context.Context, cli string) {
+	r := defaultRunner{}
+	seen := map[string]bool{}
+	var candidates []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		key := strings.ToLower(filepath.Clean(p))
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		candidates = append(candidates, p)
+	}
+	if cli != "" {
+		add(filepath.Join(filepath.Dir(cli), "tailscale-ipn.exe"))
+	}
+	if pf := os.Getenv("ProgramFiles"); pf != "" {
+		add(filepath.Join(pf, "Tailscale", "tailscale-ipn.exe"))
+	}
+	add(`C:\Program Files\Tailscale\tailscale-ipn.exe`)
+	add(`C:\Program Files (x86)\Tailscale\tailscale-ipn.exe`)
+
+	for _, gui := range candidates {
+		if _, err := os.Stat(gui); err != nil {
+			continue
+		}
+		ictx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, _ = r.Run(ictx, "icacls.exe", gui, "/remove:d", "*S-1-5-32-545")
+		_, _ = r.Run(ictx, "icacls.exe", gui, "/reset")
+		cancel()
+	}
+}
+
 func (s defaultSysOps) stopAndKillEngine(ctx context.Context, logFn func(string)) {
 	r := defaultRunner{}
 	cli := s.FindTailscaleCLI()
@@ -385,15 +421,8 @@ func (s defaultSysOps) stopAndKillEngine(ctx context.Context, logFn func(string)
 		time.Sleep(250 * time.Millisecond)
 	}
 
-	// Remover regra de negacao na interface do motor antes do MSI alterar ficheiros.
-	if cli != "" {
-		gui := filepath.Join(filepath.Dir(cli), "tailscale-ipn.exe")
-		if _, err := os.Stat(gui); err == nil {
-			ictx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_, _ = r.Run(ictx, "icacls.exe", gui, "/remove:d", "*S-1-5-32-545")
-			cancel()
-		}
-	}
+	// Limpar eventuais regras deny antigas em tailscale-ipn.exe antes do MSI mexer nos ficheiros.
+	clearEngineFileLocks(ctx, cli)
 }
 
 func ensureDataDir() string {
@@ -529,6 +558,13 @@ func (s defaultSysOps) EnsureTailscaleInstalled(ctx context.Context, serverURL s
 		}
 	} else {
 		s.stopAndKillEngine(ctx, emit)
+		if guids, _ := findInstalledTailscaleMSIs(); len(guids) > 0 {
+			emit("Encontrado registo orfao do motor de rede; a limpar antes de instalar...")
+			needsUninstall = true
+			if err := s.uninstallExistingEngine(ctx, emit); err != nil {
+				return err
+			}
+		}
 	}
 
 	installLog := filepath.Join(ensureDataDir(), "msi-install.log")
@@ -538,8 +574,8 @@ func (s defaultSysOps) EnsureTailscaleInstalled(ctx context.Context, serverURL s
 	code, out, err := runMSIExec(instCtx, installArgs, msiExitOK, msiExitRebootRequired)
 	cancel()
 
-	if err != nil && cliExists && !needsUninstall {
-		emit("Atualizacao direta falhou; a remover versao anterior e reinstalar...")
+	if err != nil && !needsUninstall {
+		emit("Instalacao direta falhou; a remover residuos anteriores e reinstalar...")
 		if uerr := s.uninstallExistingEngine(ctx, emit); uerr != nil {
 			return fmt.Errorf("instalacao do motor falhou (codigo %d) e limpeza falhou: %w", code, uerr)
 		}
@@ -680,13 +716,9 @@ func (s defaultSysOps) HardenEngineUI(ctx context.Context) error {
 	}
 	_, _ = r.Run(cctx, "taskkill.exe", "/F", "/IM", "tailscale-ipn.exe")
 
-	if cli := s.FindTailscaleCLI(); cli != "" {
-		gui := filepath.Join(filepath.Dir(cli), "tailscale-ipn.exe")
-		if _, err := os.Stat(gui); err == nil {
-			// S-1-5-32-545 = BUILTIN\Users. Os administradores ainda podem repor via icacls.
-			_, _ = r.Run(cctx, "icacls.exe", gui, "/deny", "*S-1-5-32-545:(RX)")
-		}
-	}
+	// Limpar qualquer ACE deny legada em tailscale-ipn.exe (aplicada por versoes 0.4.10-0.4.13)
+	// para nunca bloquear atualizacoes ou reinstalacoes MSI com Error 1321 / System Error 5.
+	clearEngineFileLocks(cctx, s.FindTailscaleCLI())
 	return nil
 }
 
