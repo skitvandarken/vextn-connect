@@ -57,6 +57,8 @@ jobs:
     name: Build Windows (.exe & Inno Setup)
     needs: prepare
     runs-on: windows-latest
+    env:
+      ENGINE_VERSION: '1.98.8'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -87,7 +89,7 @@ jobs:
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
           $commit = $env:GITHUB_SHA.Substring(0, 7)
-          $ldcli = "-s -w -X github.com/skitvandarken/vextn-connect/internal/version.Version=${{ needs.prepare.outputs.clean }} -X github.com/skitvandarken/vextn-connect/internal/version.Commit=$commit -X github.com/skitvandarken/vextn-connect/internal/version.Date=$date"
+          $ldcli = "-s -w -X github.com/skitvandarken/vextn-connect/internal/version.Version=${{ needs.prepare.outputs.clean }} -X github.com/skitvandarken/vextn-connect/internal/version.Commit=$commit -X github.com/skitvandarken/vextn-connect/internal/version.Date=$date -X github.com/skitvandarken/vextn-connect/internal/version.EngineVersion=$($env:ENGINE_VERSION)"
           $ld = "-H=windowsgui $ldcli"
 
           $env:CGO_ENABLED = "0"
@@ -122,7 +124,6 @@ jobs:
       - name: Fetch and verify pinned network engine MSIs
         shell: pwsh
         env:
-          ENGINE_VERSION: '1.98.8'
           ENGINE_SHA256_AMD64: '37416900f4990abb0e85b9cc26c7c7f96f8f181294cbee1eeb568ec3f355e87d'
           ENGINE_SHA256_ARM64: '1692cbaf4b0668b1a4fbbeeb50639dbc7c67b3d56652829eca8b127a1899ce4e'
         run: |

@@ -5,6 +5,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"unsafe"
 
 	"github.com/skitvandarken/vextn-connect/internal/config"
+	"github.com/skitvandarken/vextn-connect/internal/version"
 )
 
 var (
@@ -28,6 +30,9 @@ var (
 	modKernel32 = syscall.NewLazyDLL("kernel32.dll")
 
 	procRegCreateKeyExW     = modAdvapi32.NewProc("RegCreateKeyExW")
+	procRegOpenKeyExW       = modAdvapi32.NewProc("RegOpenKeyExW")
+	procRegEnumKeyExW       = modAdvapi32.NewProc("RegEnumKeyExW")
+	procRegQueryValueExW    = modAdvapi32.NewProc("RegQueryValueExW")
 	procRegSetValueExW      = modAdvapi32.NewProc("RegSetValueExW")
 	procRegCloseKey         = modAdvapi32.NewProc("RegCloseKey")
 	procOpenSCManagerW      = modAdvapi32.NewProc("OpenSCManagerW")
@@ -55,17 +60,29 @@ var (
 
 const (
 	hkeyLocalMachine = 0x80000002
+	keyRead          = 0x20019
 	keySetValue      = 0x0002
 	keyCreateSubKey  = 0x0004
+	keyWow6432Key    = 0x0200
 	keyWow6464Key    = 0x0100
 	regSZ            = 1
+	regExpandSZ      = 2
+	errorNoMoreItems = 259
+	errorMoreData    = 234
 	cfUnicodeText    = 13
 	gmemMoveable     = 0x0002
 	swHide           = 0
 	swShowNormal     = 1
 	watchdogTaskName = "vextn-watchdog"
 	tailscaleRegPath = `SOFTWARE\Tailscale IPN`
+	uninstallRegPath = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`
 	tailscaleSvcName = "Tailscale"
+
+	msiExitOK             = 0
+	msiExitNotInstalled   = 1605
+	msiExitInProgress     = 1618
+	msiExitAnotherVersion = 1638
+	msiExitRebootRequired = 3010
 
 	scManagerConnect         = 0x0001
 	serviceQueryStatus       = 0x0004
@@ -184,12 +201,313 @@ func regSetSZ(hKey uintptr, name, value string) error {
 	return nil
 }
 
+func regQueryString(hKey uintptr, name string) string {
+	nPtr, err := syscall.UTF16PtrFromString(name)
+	if err != nil {
+		return ""
+	}
+	var valType uint32
+	var size uint32
+	r, _, _ := procRegQueryValueExW.Call(
+		hKey,
+		uintptr(unsafe.Pointer(nPtr)),
+		0,
+		uintptr(unsafe.Pointer(&valType)),
+		0,
+		uintptr(unsafe.Pointer(&size)),
+	)
+	if (r != 0 && r != errorMoreData) || size == 0 || (valType != regSZ && valType != regExpandSZ) {
+		return ""
+	}
+	buf := make([]uint16, (size+1)/2)
+	size = uint32(len(buf) * 2)
+	r, _, _ = procRegQueryValueExW.Call(
+		hKey,
+		uintptr(unsafe.Pointer(nPtr)),
+		0,
+		uintptr(unsafe.Pointer(&valType)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&size)),
+	)
+	if r != 0 {
+		return ""
+	}
+	return strings.TrimSpace(syscall.UTF16ToString(buf))
+}
+
+func findInstalledTailscaleMSIs() (guids []string, displayVersion string) {
+	seen := map[string]bool{}
+	rootPtr, err := syscall.UTF16PtrFromString(uninstallRegPath)
+	if err != nil {
+		return nil, ""
+	}
+	for _, view := range []uintptr{keyRead | keyWow6464Key, keyRead | keyWow6432Key} {
+		var hRoot uintptr
+		r, _, _ := procRegOpenKeyExW.Call(
+			uintptr(hkeyLocalMachine),
+			uintptr(unsafe.Pointer(rootPtr)),
+			0,
+			view,
+			uintptr(unsafe.Pointer(&hRoot)),
+		)
+		if r != 0 {
+			continue
+		}
+		var idx uint32
+		nameBuf := make([]uint16, 256)
+		for {
+			nameLen := uint32(len(nameBuf))
+			er, _, _ := procRegEnumKeyExW.Call(
+				hRoot,
+				uintptr(idx),
+				uintptr(unsafe.Pointer(&nameBuf[0])),
+				uintptr(unsafe.Pointer(&nameLen)),
+				0, 0, 0, 0,
+			)
+			idx++
+			if er == errorNoMoreItems {
+				break
+			}
+			if er != 0 {
+				continue
+			}
+			subName := syscall.UTF16ToString(nameBuf[:nameLen])
+			subPtr, serr := syscall.UTF16PtrFromString(subName)
+			if serr != nil {
+				continue
+			}
+			var hSub uintptr
+			sr, _, _ := procRegOpenKeyExW.Call(
+				hRoot,
+				uintptr(unsafe.Pointer(subPtr)),
+				0,
+				view,
+				uintptr(unsafe.Pointer(&hSub)),
+			)
+			if sr != 0 {
+				continue
+			}
+			dispName := regQueryString(hSub, "DisplayName")
+			if strings.Contains(strings.ToLower(dispName), "tailscale") {
+				if displayVersion == "" {
+					if v := ParseEngineVersion(regQueryString(hSub, "DisplayVersion")); v != "" {
+						displayVersion = v
+					}
+				}
+				for _, cand := range []string{
+					subName,
+					regQueryString(hSub, "UninstallString"),
+					regQueryString(hSub, "QuietUninstallString"),
+				} {
+					if g := ExtractProductGUID(cand); g != "" {
+						key := strings.ToLower(g)
+						if !seen[key] {
+							seen[key] = true
+							guids = append(guids, g)
+						}
+					}
+				}
+			}
+			procRegCloseKey.Call(hSub)
+		}
+		procRegCloseKey.Call(hRoot)
+	}
+	return guids, displayVersion
+}
+
+func (s defaultSysOps) installedEngineVersion(ctx context.Context) string {
+	if cli := s.FindTailscaleCLI(); cli != "" {
+		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		out, err := (defaultRunner{}).Run(cctx, cli, "version")
+		cancel()
+		if err == nil {
+			if v := ParseEngineVersion(out); v != "" {
+				return v
+			}
+		}
+	}
+	_, regVer := findInstalledTailscaleMSIs()
+	return regVer
+}
+
+func processRunning(ctx context.Context, imageName string) bool {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := (defaultRunner{}).Run(cctx, "tasklist.exe", "/FI", "IMAGENAME eq "+imageName, "/FO", "CSV", "/NH")
+	if err != nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(out), strings.ToLower(imageName))
+}
+
+func killEngineProcesses(ctx context.Context) {
+	r := defaultRunner{}
+	for _, proc := range []string{"tailscale-ipn.exe", "tailscaled.exe", "tailscale.exe", "tailscale-update.exe"} {
+		kctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, _ = r.Run(kctx, "taskkill.exe", "/F", "/T", "/IM", proc)
+		cancel()
+	}
+}
+
+func (s defaultSysOps) stopAndKillEngine(ctx context.Context, logFn func(string)) {
+	r := defaultRunner{}
+	cli := s.FindTailscaleCLI()
+
+	if logFn != nil {
+		logFn("A encerrar o motor de rede de forma limpa...")
+	}
+	if cli != "" {
+		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, _ = r.Run(dctx, cli, "down")
+		cancel()
+	}
+	sctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	_, _ = r.Run(sctx, "sc.exe", "stop", tailscaleSvcName)
+	cancel()
+
+	for i := 0; i < 20; i++ {
+		_, running, _ := s.ServiceRunning(ctx)
+		if !running {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+
+	killEngineProcesses(ctx)
+	for i := 0; i < 20; i++ {
+		_, running, _ := s.ServiceRunning(ctx)
+		if !running && !processRunning(ctx, "tailscaled.exe") && !processRunning(ctx, "tailscale-ipn.exe") {
+			break
+		}
+		if i == 10 {
+			killEngineProcesses(ctx)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+
+	// Remover regra de negacao na interface do motor antes do MSI alterar ficheiros.
+	if cli != "" {
+		gui := filepath.Join(filepath.Dir(cli), "tailscale-ipn.exe")
+		if _, err := os.Stat(gui); err == nil {
+			ictx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			_, _ = r.Run(ictx, "icacls.exe", gui, "/remove:d", "*S-1-5-32-545")
+			cancel()
+		}
+	}
+}
+
+func ensureDataDir() string {
+	dir := config.DataDir()
+	_ = os.MkdirAll(dir, 0o755)
+	return dir
+}
+
+func runMSIExec(ctx context.Context, args []string, allowExitCodes ...int) (int, string, error) {
+	allowed := map[int]bool{
+		msiExitOK:             true,
+		msiExitRebootRequired: true,
+	}
+	for _, c := range allowExitCodes {
+		allowed[c] = true
+	}
+
+	var code int
+	var out string
+	var runErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		cmd := exec.CommandContext(ctx, "msiexec.exe", args...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+		cmd.WaitDelay = cmdWaitDelay
+		var buf bytes.Buffer
+		cmd.Stdout = &buf
+		cmd.Stderr = &buf
+		runErr = cmd.Run()
+		out = buf.String()
+		code = 0
+		if runErr != nil {
+			var ee *exec.ExitError
+			if errors.As(runErr, &ee) {
+				code = ee.ExitCode()
+			} else {
+				return -1, out, runErr
+			}
+		}
+		if code == msiExitInProgress && attempt < 4 {
+			timer := time.NewTimer(5 * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return code, out, ctx.Err()
+			case <-timer.C:
+			}
+			continue
+		}
+		break
+	}
+	if allowed[code] {
+		return code, out, nil
+	}
+	return code, out, fmt.Errorf("msiexec falhou (codigo %d)", code)
+}
+
+func (s defaultSysOps) uninstallExistingEngine(ctx context.Context, logFn func(string)) error {
+	s.stopAndKillEngine(ctx, logFn)
+	guids, _ := findInstalledTailscaleMSIs()
+	logPath := filepath.Join(ensureDataDir(), "msi-uninstall.log")
+	for _, guid := range guids {
+		if logFn != nil {
+			logFn("A desinstalar versao anterior do motor (" + guid + ")...")
+		}
+		uCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		code, out, err := runMSIExec(uCtx, []string{"/x", guid, "/qn", "/norestart", "/L*v", logPath},
+			msiExitOK, msiExitNotInstalled, msiExitRebootRequired)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("desinstalacao do motor %s falhou (codigo %d, log %s): %s", guid, code, logPath, strings.TrimSpace(out))
+		}
+	}
+	s.stopAndKillEngine(ctx, nil)
+	for i := 0; i < 10; i++ {
+		if s.FindTailscaleCLI() == "" {
+			break
+		}
+		if installed, _, _ := s.ServiceRunning(ctx); !installed {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return nil
+}
+
 func (s defaultSysOps) EnsureTailscaleInstalled(ctx context.Context, serverURL string, logFn func(string)) error {
-	if s.FindTailscaleCLI() != "" {
+	emit := func(msg string) {
+		config.AppendLog("info", msg)
+		if logFn != nil {
+			logFn(msg)
+		}
+	}
+	keepEnv := strings.TrimSpace(os.Getenv("VEXTN_KEEP_ENGINE"))
+	cliExists := s.FindTailscaleCLI() != ""
+	if (keepEnv == "1" || strings.EqualFold(keepEnv, "true")) && cliExists {
 		_ = s.HardenEngineUI(ctx)
 		return nil
 	}
-	msiPath, cleanup, err := s.resolveEngineMSI(ctx, logFn)
+
+	target := ParseEngineVersion(version.EngineVersion)
+	installed := s.installedEngineVersion(ctx)
+	needsUninstall := false
+
+	if cliExists {
+		var replace bool
+		replace, needsUninstall = ShouldReplaceEngine(installed, target)
+		if !replace {
+			_ = s.HardenEngineUI(ctx)
+			return nil
+		}
+	}
+
+	// Validar o MSI substituto ANTES de parar ou desinstalar o motor existente.
+	msiPath, cleanup, err := s.resolveEngineMSI(ctx, emit)
 	if err != nil {
 		return err
 	}
@@ -198,17 +516,57 @@ func (s defaultSysOps) EnsureTailscaleInstalled(ctx context.Context, serverURL s
 	if err := verifyEngineSignature(ctx, msiPath); err != nil {
 		return err
 	}
-	if logFn != nil {
-		logFn("A instalar o motor de rede em modo silencioso...")
+
+	if cliExists {
+		emit(fmt.Sprintf("Motor de rede %s difere da versao aprovada %s; a substituir automaticamente...", installed, target))
+		if needsUninstall {
+			emit(fmt.Sprintf("A remover versao anterior do motor (%s)...", installed))
+			if err := s.uninstallExistingEngine(ctx, emit); err != nil {
+				return err
+			}
+		} else {
+			s.stopAndKillEngine(ctx, emit)
+		}
+	} else {
+		s.stopAndKillEngine(ctx, emit)
 	}
-	instCtx, cancel2 := context.WithTimeout(ctx, 4*time.Minute)
-	defer cancel2()
-	out, err := (defaultRunner{}).Run(instCtx, "msiexec.exe", EngineMSIArgs(msiPath, serverURL)...)
+
+	installLog := filepath.Join(ensureDataDir(), "msi-install.log")
+	installArgs := append(EngineMSIArgs(msiPath, serverURL), "/L*v", installLog)
+	emit(fmt.Sprintf("A instalar o motor de rede %s em modo silencioso...", target))
+	instCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	code, out, err := runMSIExec(instCtx, installArgs, msiExitOK, msiExitRebootRequired)
+	cancel()
+
+	if err != nil && cliExists && !needsUninstall {
+		emit("Atualizacao direta falhou; a remover versao anterior e reinstalar...")
+		if uerr := s.uninstallExistingEngine(ctx, emit); uerr != nil {
+			return fmt.Errorf("instalacao do motor falhou (codigo %d) e limpeza falhou: %w", code, uerr)
+		}
+		retryCtx, rcancel := context.WithTimeout(ctx, 4*time.Minute)
+		code, out, err = runMSIExec(retryCtx, installArgs, msiExitOK, msiExitRebootRequired)
+		rcancel()
+	}
 	if err != nil {
-		return fmt.Errorf("instalacao do motor falhou: %v (%s)", err, strings.TrimSpace(out))
+		return fmt.Errorf("instalacao do motor falhou (codigo %d, log %s): %v (%s)", code, installLog, err, strings.TrimSpace(out))
 	}
-	// Aguardar servico inicializar.
-	time.Sleep(2 * time.Second)
+
+	// Aguardar CLI e servico inicializarem.
+	for i := 0; i < 30; i++ {
+		if s.FindTailscaleCLI() != "" {
+			if _, running, _ := s.ServiceRunning(ctx); running {
+				break
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if installedSvc, running, _ := s.ServiceRunning(ctx); installedSvc && !running {
+		_ = s.RestartService(ctx)
+	}
+
+	if after := s.installedEngineVersion(ctx); target != "" && after != "" && after != target {
+		return fmt.Errorf("versao do motor apos instalacao (%s) nao corresponde a versao esperada (%s)", after, target)
+	}
 	_ = s.HardenEngineUI(ctx)
 	return nil
 }

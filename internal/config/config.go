@@ -16,8 +16,8 @@ import (
 
 const (
 	DefaultDERPURL   = "https://derp-lad01.vextn.com/derp"
-	DefaultMSIURL    = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi"
-	DefaultMSIARMURL = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-arm64.msi"
+	DefaultMSIURL    = "https://pkgs.tailscale.com/stable/tailscale-setup-1.98.8-amd64.msi"
+	DefaultMSIARMURL = "https://pkgs.tailscale.com/stable/tailscale-setup-1.98.8-arm64.msi"
 	maxLogBytes      = 1 << 20 // 1 MiB
 )
 
