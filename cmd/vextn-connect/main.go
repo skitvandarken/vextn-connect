@@ -242,11 +242,15 @@ func cmdInstallEngine(ctx context.Context, eng *engine.Engine, args []string) er
 	fs := flag.NewFlagSet("install-engine", flag.ContinueOnError)
 	server := fs.String("server", "", "URL do plano de controlo (opcional)")
 	msi := fs.String("msi", "", "Caminho do MSI do motor (Windows; por omissao usa o embutido)")
+	keepEngine := fs.Bool("keep-engine", false, "Nao substituir o motor se ja existir outra versao instalada")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *msi != "" {
 		os.Setenv("VEXTN_ENGINE_MSI", *msi)
+	}
+	if *keepEngine {
+		os.Setenv("VEXTN_KEEP_ENGINE", "1")
 	}
 	if err := eng.Sys.EnsureTailscaleInstalled(ctx, *server, logStdout); err != nil {
 		return fmt.Errorf("instalar motor: %w", err)

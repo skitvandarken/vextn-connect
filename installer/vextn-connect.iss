@@ -24,6 +24,8 @@ DefaultDirName={autopf}\vextn
 DefaultGroupName=vextn
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
+CloseApplications=yes
+RestartApplications=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=..\winres\vextn.ico
@@ -59,7 +61,7 @@ Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 ; 1) Motor de rede em modo silencioso, sem ecras de login/arranque e sem interface propria.
-Filename: "{app}\vextn-connect.exe"; Parameters: "install-engine"; StatusMsg: "A instalar o motor de rede..."; Flags: runhidden waituntilterminated
+Filename: "{app}\vextn-connect.exe"; Parameters: "install-engine"; StatusMsg: "A instalar ou atualizar o motor de rede..."; Flags: runhidden waituntilterminated
 Filename: "{app}\vextn-connect.exe"; Parameters: "install-watchdog"; Flags: runhidden waituntilterminated
 Filename: "{app}\vextn-connect.exe"; Description: "Abrir vextn Connect"; Flags: nowait postinstall skipifsilent
 

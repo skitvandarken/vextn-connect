@@ -16,14 +16,14 @@ import (
 
 const (
 	DefaultDERPURL   = "https://derp-lad01.vextn.com/derp"
-	DefaultMSIURL    = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi"
-	DefaultMSIARMURL = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-arm64.msi"
+	DefaultMSIURL    = "https://pkgs.tailscale.com/stable/tailscale-setup-1.98.8-amd64.msi"
+	DefaultMSIARMURL = "https://pkgs.tailscale.com/stable/tailscale-setup-1.98.8-arm64.msi"
 	maxLogBytes      = 1 << 20 // 1 MiB
 )
 
 var (
-	saveMu sync.Mutex
-	logMu  sync.Mutex
+	cfgMu sync.RWMutex
+	logMu sync.RWMutex
 )
 
 // Config guarda apenas metadados nao-sensiveis da ligacao vextn.
@@ -97,9 +97,31 @@ func LogPath() string {
 	return filepath.Join(DataDir(), "vextn-connect.log")
 }
 
+func readFileRetry(path string) ([]byte, error) {
+	attempts := 1
+	if runtime.GOOS == "windows" {
+		attempts = 5
+	}
+	var raw []byte
+	var err error
+	for i := 0; i < attempts; i++ {
+		raw, err = os.ReadFile(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return raw, err
+		}
+		if i+1 < attempts {
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	return raw, err
+}
+
 func Load() (Config, error) {
+	cfgMu.RLock()
+	defer cfgMu.RUnlock()
+
 	cfg := Default()
-	raw, err := os.ReadFile(Path())
+	raw, err := readFileRetry(Path())
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return cfg, nil
@@ -119,8 +141,8 @@ func Save(cfg Config) error {
 	if strings.TrimSpace(cfg.DERPURL) == "" {
 		cfg.DERPURL = DefaultDERPURL
 	}
-	saveMu.Lock()
-	defer saveMu.Unlock()
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
 
 	dir := DataDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -151,8 +173,22 @@ func Save(cfg Config) error {
 	if err := os.Chmod(tmpName, 0o644); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, Path()); err != nil {
-		return err
+	attempts := 1
+	if runtime.GOOS == "windows" {
+		attempts = 5
+	}
+	var renameErr error
+	for i := 0; i < attempts; i++ {
+		renameErr = os.Rename(tmpName, Path())
+		if renameErr == nil {
+			break
+		}
+		if i+1 < attempts {
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	if renameErr != nil {
+		return renameErr
 	}
 	cleanup = false
 	return nil
@@ -182,6 +218,9 @@ func AppendLog(level, msg string) {
 
 // TailLog le as ultimas N linhas do ficheiro de log.
 func TailLog(maxLines int) []string {
+	logMu.RLock()
+	defer logMu.RUnlock()
+
 	raw, err := os.ReadFile(LogPath())
 	if err != nil || len(raw) == 0 {
 		return nil
