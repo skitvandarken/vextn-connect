@@ -122,9 +122,9 @@ jobs:
       - name: Fetch and verify pinned network engine MSIs
         shell: pwsh
         env:
-          ENGINE_VERSION: '1.106.6'
-          ENGINE_SHA256_AMD64: '9b7bef47bc3b6eb717118fc591413321eb0737c59b801c5347ec71dd25cab38b'
-          ENGINE_SHA256_ARM64: 'a1eee062b29e7cb4464e212d29aa7f2c7dad526ba2ac710d1d8070515e0b0e99'
+          ENGINE_VERSION: '1.98.8'
+          ENGINE_SHA256_AMD64: '37416900f4990abb0e85b9cc26c7c7f96f8f181294cbee1eeb568ec3f355e87d'
+          ENGINE_SHA256_ARM64: '1692cbaf4b0668b1a4fbbeeb50639dbc7c67b3d56652829eca8b127a1899ce4e'
         run: |
           New-Item -ItemType Directory -Path installer/engine -Force | Out-Null
           foreach ($a in @(@{n='amd64'; h=$env:ENGINE_SHA256_AMD64}, @{n='arm64'; h=$env:ENGINE_SHA256_ARM64})) {
