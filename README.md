@@ -31,9 +31,11 @@ vextn-connect.exe activate --code "vextn1:..."
 # Ativação silenciosa com parâmetros explícitos
 vextn-connect.exe activate --server "https://acme.ctrl.vextn.com" --authkey "tskey-auth-..." --routes "10.10.0.0/24"
 
-# Estado e diagnóstico em JSON
-vextn-connect.exe status --json
-vextn-connect.exe diagnose --json
+# Estado e diagnóstico em JSON (usar o executável de consola; o .exe gráfico não mostra saída no PowerShell)
+vextn-connect-cli.exe status --json
+vextn-connect-cli.exe diagnose --json
+# Alternativa sem o executável de consola:
+# & "C:\Program Files\vextn\vextn-connect.exe" status --json | Out-String
 
 # Reparação 1-passo e gestão do watchdog
 vextn-connect.exe repair

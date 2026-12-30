@@ -9,6 +9,9 @@
 #ifndef SourceExe
   #define SourceExe "..\dist\vextn-connect-windows-amd64.exe"
 #endif
+#ifndef SourceCli
+  #define SourceCli "..\dist\vextn-connect-cli-windows-amd64.exe"
+#endif
 
 [Setup]
 AppId={{7E4B6D9A-5E81-4A12-B1D9-5C0D6E8F9A01}
@@ -41,6 +44,8 @@ Name: "autostart"; Description: "Iniciar vextn Connect na bandeja ao iniciar ses
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "vextn-connect.exe"; Flags: ignoreversion
+; Versao de consola para suporte/scripts: status --json e diagnose --json mostram saida no PowerShell.
+Source: "{#SourceCli}"; DestDir: "{app}"; DestName: "vextn-connect-cli.exe"; Flags: ignoreversion
 ; Motor embutido: a instalacao funciona offline. O MSI ja vem comprimido, por isso sem recompressao.
 Source: "{#EngineMsi}"; DestDir: "{app}\engine"; DestName: "engine-amd64.msi"; Flags: ignoreversion nocompression
 

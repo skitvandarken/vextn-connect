@@ -31,6 +31,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }
 $assetName = "vextn-connect-windows-$arch.exe"
+$cliAssetName = "vextn-connect-cli-windows-$arch.exe"
 
 if ($Version -eq "latest") {
   $baseUrl = "https://github.com/$Repo/releases/latest/download"
@@ -74,9 +75,19 @@ try {
   }
   Write-Host "SHA-256 verificado: $actualHash" -ForegroundColor Green
 
+  # Versao de consola (status/diagnose com saida visivel no PowerShell).
+  $cliTmp = Join-Path $tmpDir $cliAssetName
+  Invoke-WebRequest -Uri "$baseUrl/$cliAssetName" -OutFile $cliTmp -UseBasicParsing
+  $expectedCliHash = Get-ExpectedHash $sumsTmp $cliAssetName
+  $actualCliHash = (Get-FileHash -Path $cliTmp -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($actualCliHash -ne $expectedCliHash) {
+    throw "Falha de integridade SHA-256 em $cliAssetName! Esperado $expectedCliHash, obtido $actualCliHash"
+  }
+
   New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
   $targetExe = Join-Path $InstallDir "vextn-connect.exe"
   Copy-Item -Path $exeTmp -Destination $targetExe -Force
+  Copy-Item -Path $cliTmp -Destination (Join-Path $InstallDir "vextn-connect-cli.exe") -Force
 
   # Motor de rede embutido (offline): MSI local, ou asset da release como plano B.
   $engineDir = Join-Path $InstallDir "engine"

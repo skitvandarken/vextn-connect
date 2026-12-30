@@ -87,16 +87,19 @@ jobs:
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           $date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
           $commit = $env:GITHUB_SHA.Substring(0, 7)
-          $ld = "-H=windowsgui -s -w -X github.com/skitvandarken/vextn-connect/internal/version.Version=${{ needs.prepare.outputs.clean }} -X github.com/skitvandarken/vextn-connect/internal/version.Commit=$commit -X github.com/skitvandarken/vextn-connect/internal/version.Date=$date"
+          $ldcli = "-s -w -X github.com/skitvandarken/vextn-connect/internal/version.Version=${{ needs.prepare.outputs.clean }} -X github.com/skitvandarken/vextn-connect/internal/version.Commit=$commit -X github.com/skitvandarken/vextn-connect/internal/version.Date=$date"
+          $ld = "-H=windowsgui $ldcli"
 
           $env:CGO_ENABLED = "0"
           $env:GOOS = "windows"
 
           $env:GOARCH = "amd64"
           go build -trimpath -ldflags "$ld" -o dist/vextn-connect-windows-amd64.exe ./cmd/vextn-connect
+          go build -trimpath -ldflags "$ldcli" -o dist/vextn-connect-cli-windows-amd64.exe ./cmd/vextn-connect
 
           $env:GOARCH = "arm64"
           go build -trimpath -ldflags "$ld" -o dist/vextn-connect-windows-arm64.exe ./cmd/vextn-connect
+          go build -trimpath -ldflags "$ldcli" -o dist/vextn-connect-cli-windows-arm64.exe ./cmd/vextn-connect
 
       - name: Optional Authenticode Code Signing (executables)
         env:
@@ -167,8 +170,8 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item installer/install-silent.ps1 dist/install-silent.ps1
-          Compress-Archive -Path dist/vextn-connect-windows-amd64.exe,README.md -DestinationPath "dist/vextn-connect-${{ needs.prepare.outputs.clean }}-windows-amd64.zip" -Force
-          Compress-Archive -Path dist/vextn-connect-windows-arm64.exe,README.md -DestinationPath "dist/vextn-connect-${{ needs.prepare.outputs.clean }}-windows-arm64.zip" -Force
+          Compress-Archive -Path dist/vextn-connect-windows-amd64.exe,dist/vextn-connect-cli-windows-amd64.exe,README.md -DestinationPath "dist/vextn-connect-${{ needs.prepare.outputs.clean }}-windows-amd64.zip" -Force
+          Compress-Archive -Path dist/vextn-connect-windows-arm64.exe,dist/vextn-connect-cli-windows-arm64.exe,README.md -DestinationPath "dist/vextn-connect-${{ needs.prepare.outputs.clean }}-windows-arm64.zip" -Force
 
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
