@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/skitvandarken/vextn-connect/internal/activation"
@@ -18,6 +19,11 @@ const (
 	DefaultMSIURL    = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi"
 	DefaultMSIARMURL = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-arm64.msi"
 	maxLogBytes      = 1 << 20 // 1 MiB
+)
+
+var (
+	saveMu sync.Mutex
+	logMu  sync.Mutex
 )
 
 // Config guarda apenas metadados nao-sensiveis da ligacao vextn.
@@ -113,6 +119,9 @@ func Save(cfg Config) error {
 	if strings.TrimSpace(cfg.DERPURL) == "" {
 		cfg.DERPURL = DefaultDERPURL
 	}
+	saveMu.Lock()
+	defer saveMu.Unlock()
+
 	dir := DataDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -121,16 +130,40 @@ func Save(cfg Config) error {
 	if err != nil {
 		return err
 	}
-	tmp := Path() + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o644); err != nil {
+	tmp, err := os.CreateTemp(dir, "config.json.*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, Path())
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, Path()); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // AppendLog grava uma linha com timestamp no log local (com redacao de segredos
 // e rotacao simples acima de 1 MiB).
 func AppendLog(level, msg string) {
+	logMu.Lock()
+	defer logMu.Unlock()
+
 	lp := LogPath()
 	if err := os.MkdirAll(filepath.Dir(lp), 0o755); err != nil {
 		return

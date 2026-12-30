@@ -22,13 +22,21 @@ import (
 
 var (
 	modAdvapi32 = syscall.NewLazyDLL("advapi32.dll")
+	modOle32    = syscall.NewLazyDLL("ole32.dll")
 	modShell32  = syscall.NewLazyDLL("shell32.dll")
 	modUser32   = syscall.NewLazyDLL("user32.dll")
 	modKernel32 = syscall.NewLazyDLL("kernel32.dll")
 
-	procRegCreateKeyExW = modAdvapi32.NewProc("RegCreateKeyExW")
-	procRegSetValueExW  = modAdvapi32.NewProc("RegSetValueExW")
-	procRegCloseKey     = modAdvapi32.NewProc("RegCloseKey")
+	procRegCreateKeyExW     = modAdvapi32.NewProc("RegCreateKeyExW")
+	procRegSetValueExW      = modAdvapi32.NewProc("RegSetValueExW")
+	procRegCloseKey         = modAdvapi32.NewProc("RegCloseKey")
+	procOpenSCManagerW      = modAdvapi32.NewProc("OpenSCManagerW")
+	procOpenServiceW        = modAdvapi32.NewProc("OpenServiceW")
+	procQueryServiceStatus  = modAdvapi32.NewProc("QueryServiceStatus")
+	procCloseServiceHandle  = modAdvapi32.NewProc("CloseServiceHandle")
+
+	procCoInitializeEx = modOle32.NewProc("CoInitializeEx")
+	procCoUninitialize = modOle32.NewProc("CoUninitialize")
 
 	procIsUserAnAdmin = modShell32.NewProc("IsUserAnAdmin")
 	procShellExecuteW = modShell32.NewProc("ShellExecuteW")
@@ -58,13 +66,35 @@ const (
 	watchdogTaskName = "vextn-watchdog"
 	tailscaleRegPath = `SOFTWARE\Tailscale IPN`
 	tailscaleSvcName = "Tailscale"
+
+	scManagerConnect         = 0x0001
+	serviceQueryStatus       = 0x0004
+	errorServiceDoesNotExist = 1060
+	serviceStopped           = 1
+	serviceStartPending      = 2
+	serviceStopPending       = 3
+	serviceRunning           = 4
+
+	createNoWindow = 0x08000000
+	cmdWaitDelay   = 3 * time.Second
 )
+
+type serviceStatus struct {
+	dwServiceType             uint32
+	dwCurrentState            uint32
+	dwControlsAccepted        uint32
+	dwWin32ExitCode           uint32
+	dwServiceSpecificExitCode uint32
+	dwCheckPoint              uint32
+	dwWaitHint                uint32
+}
 
 type defaultRunner struct{}
 
 func (defaultRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+	cmd.WaitDelay = cmdWaitDelay
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
@@ -257,7 +287,8 @@ func verifyEngineSignature(ctx context.Context, msiPath string) error {
 		`if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'Tailscale Inc') { Write-Output ('INVALID:' + $s.Status); exit 3 }; Write-Output 'OK'`
 	cmd := exec.CommandContext(cctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps)
 	cmd.Env = append(os.Environ(), "VEXTN_MSI="+msiPath)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+	cmd.WaitDelay = cmdWaitDelay
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "OK") {
 		return fmt.Errorf("assinatura do motor invalida ou ausente (%s)", strings.TrimSpace(string(out)))
@@ -302,6 +333,9 @@ func (s defaultSysOps) HardenEngineUI(ctx context.Context) error {
 }
 
 func (defaultSysOps) ServiceRunning(ctx context.Context) (bool, bool, string) {
+	if installed, running, detail, ok := queryServiceSCM(tailscaleSvcName); ok {
+		return installed, running, detail
+	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := (defaultRunner{}).Run(cctx, "sc.exe", "query", tailscaleSvcName)
@@ -322,6 +356,45 @@ func (defaultSysOps) ServiceRunning(ctx context.Context) (bool, bool, string) {
 		return false, false, strings.TrimSpace(err.Error())
 	}
 	return true, false, "estado desconhecido"
+}
+
+func queryServiceSCM(name string) (installed bool, running bool, detail string, ok bool) {
+	scm, _, _ := procOpenSCManagerW.Call(0, 0, uintptr(scManagerConnect))
+	if scm == 0 {
+		return false, false, "", false
+	}
+	defer procCloseServiceHandle.Call(scm)
+
+	svcName, err := syscall.UTF16PtrFromString(name)
+	if err != nil {
+		return false, false, "", false
+	}
+	svc, _, lastErr := procOpenServiceW.Call(scm, uintptr(unsafe.Pointer(svcName)), uintptr(serviceQueryStatus))
+	if svc == 0 {
+		if errno, isErrno := lastErr.(syscall.Errno); isErrno && errno == errorServiceDoesNotExist {
+			return false, false, "servico nao instalado", true
+		}
+		return false, false, "", false
+	}
+	defer procCloseServiceHandle.Call(svc)
+
+	var st serviceStatus
+	r, _, _ := procQueryServiceStatus.Call(svc, uintptr(unsafe.Pointer(&st)))
+	if r == 0 {
+		return false, false, "", false
+	}
+	switch st.dwCurrentState {
+	case serviceRunning:
+		return true, true, "em execucao", true
+	case serviceStartPending:
+		return true, false, "a iniciar", true
+	case serviceStopPending:
+		return true, false, "a parar", true
+	case serviceStopped:
+		return true, false, "parado", true
+	default:
+		return true, false, "estado desconhecido", true
+	}
 }
 
 func (s defaultSysOps) RestartService(ctx context.Context) error {
@@ -391,6 +464,13 @@ func (defaultSysOps) UninstallWatchdogTask(ctx context.Context) error {
 // ElevateSelf relanca o proprio executavel com pedido UAC ("runas") para acoes
 // administrativas (instalar MSI, reiniciar servico, gravar registo HKLM).
 func ElevateSelf(args []string) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	// COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE (recomendado para ShellExecuteW).
+	if hr, _, _ := procCoInitializeEx.Call(0, 0x2|0x4); hr == 0 || hr == 1 {
+		defer procCoUninitialize.Call()
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -419,12 +499,29 @@ func ElevateSelf(args []string) error {
 
 // CopyToClipboard copia texto UTF-16 diretamente para a area de transferencia do Windows.
 func CopyToClipboard(text string) error {
+	return CopyToClipboardWindow(0, text)
+}
+
+// CopyToClipboardWindow copia texto UTF-16 para a area de transferencia associando
+// o pedido a janela dona (quando fornecida) e repetindo brevemente em caso de bloqueio transitorio.
+func CopyToClipboardWindow(hwnd uintptr, text string) error {
 	utf16, err := syscall.UTF16FromString(text)
 	if err != nil {
 		return err
 	}
-	if r, _, err := procOpenClipboard.Call(0); r == 0 {
-		return fmt.Errorf("OpenClipboard: %v", err)
+	var opened bool
+	var lastErr error
+	for i := 0; i < 5; i++ {
+		if r, _, err := procOpenClipboard.Call(hwnd); r != 0 {
+			opened = true
+			break
+		} else {
+			lastErr = err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !opened {
+		return fmt.Errorf("OpenClipboard: %v", lastErr)
 	}
 	defer procCloseClipboard.Call()
 	procEmptyClipboard.Call()
